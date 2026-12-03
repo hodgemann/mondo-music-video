@@ -21,6 +21,8 @@ to a JSON file and run `mondo-music-video-agent preview request.json`.
   "beats_per_bar": 4,
   "bars_per_phrase": 8,
   "vision_quality_check": false,
+  "prompts_only": false,
+  "strict_director_mode": false,
   "conceptual_theme": "",
   "lyrics": "",
   "ref_policy": "all",
@@ -43,7 +45,7 @@ references share a maximum of nine images. WaveSpeed H3 requires at least one
 image. To remove an image before preview, omit its uploaded ID from the next
 `references` array; inspect the returned quote before explicit start consent.
 Read catalog for each backend's resolution menu. Supported renderers are
-`local_h3`, `comfy_sdk_h3`, `wavespeed`, `seedance_2` and `seedance_2_5`. Hosted providers send the
+`local_h3`, `comfy_sdk_h3`, `wavespeed`, `seedance_2`, `seedance_2_5` and `wan_2_6`. Hosted providers send the
 selected images and song passages to the configured provider.
 
 Content defaults to `none` in all four OAP categories. If the user requests

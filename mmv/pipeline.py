@@ -314,7 +314,9 @@ def prepare(store, request, *, saved_prepared=None):
         if len(refs) > backend.capabilities()['max_reference_images']:
             raise ValueError('The selected renderer cannot accept all ident reference images')
         request = {**request, 'ref_policy': 'all', 'ensemble_mode': 'always', 'on_screen': max(1, len(refs))}
-    p = plan(score, width=width, height=height, vocab=vocab, seed=request['seed'], slug='music-video',
+    from . import director_guard
+    plan_score = director_guard.calm_score_for_planning(score, request) if kind == 'video' else score
+    p = plan(plan_score, width=width, height=height, vocab=vocab, seed=request['seed'], slug='music-video',
              bars_per_phrase=request['bars_per_phrase'], ref_policy=request['ref_policy'],
              cast_size=len(roster), on_screen=request['on_screen'], ensemble_mode=request['ensemble_mode'], backend=backend)
     if not p.segments:
@@ -435,9 +437,12 @@ def prepare(store, request, *, saved_prepared=None):
             dance_request['dance_parts'] = {actor: part for actor, part in request.get('dance_parts', {}).items() if actor in dancers}
         dance_plan = dance.plan_passages(p.segments, casting, asdict(score), dance_request, singer=(lip_sync or {}).get('singer'),
                                         part_scores=part_scores, source={'analysis_driver': request.get('analysis_driver') or 'mix', 'score_edited': any(bool(v) for v in (request.get('score_edits') or {}).values())})
-    render_cost = sum(backend.cost_for(s.duration_input, request['resolution'] if request['backend'] not in ('local_h3', 'comfy_sdk_h3') else None,
-                                      s.ref_image_slots) for s in p.segments)
-    writer_cost = len(p.segments) * settings['writer_call_estimate'] if settings['writer_mode'] == 'api' else 0
+    render_cost = 0.0 if request.get('prompts_only') else sum(
+        backend.cost_for(s.duration_input, request['resolution'] if request['backend'] not in ('local_h3', 'comfy_sdk_h3') else None,
+                         s.ref_image_slots) for s in p.segments)
+    # One writer call per passage, plus the semantic director critic's call when that opt-in check is on.
+    writer_calls = len(p.segments) * (2 if request.get('semantic_director_critic') else 1)
+    writer_cost = writer_calls * settings['writer_call_estimate'] if settings['writer_mode'] == 'api' else 0
     prepared = {'settings': settings, 'segments': [asdict(s) for s in p.segments], 'plan': asdict(p), 'score': asdict(score),
             'detected': detected, 'lipsync': lip_sync, 'subliminal': sub_plan, 'casting': casting, 'style': style, 'references': refs, 'descriptions': descriptions,
             'seconds': score.duration_seconds, 'estimate': round(render_cost + writer_cost, 4),
@@ -464,8 +469,19 @@ def prepare(store, request, *, saved_prepared=None):
     return passage_plans.restore(prepared, saved_prepared) if replay_plans else prepared
 
 
+# Settings added after approvals already on disk: at their defaults they are left out of the fingerprint, so an
+# upgrade keeps saved resume consents and approved queue tickets valid. Turning one on changes the fingerprint.
+LATER_SETTING_DEFAULTS = {'writer_retry_429': False, 'writer_retry_delays': '60,120,240'}
+
+
+def _fingerprint_settings(settings):
+    return {k: v for k, v in (settings or {}).items() if not (k in LATER_SETTING_DEFAULTS and v == LATER_SETTING_DEFAULTS[k])}
+
+
 def fingerprint(store, request, prepared):
     payload = {k:v for k,v in prepared.items() if k not in ('references', 'passage_plan_binding', 'voice')}
+    if isinstance(payload.get('settings'), dict):
+        payload['settings'] = _fingerprint_settings(payload['settings'])
     digest = hashlib.sha256(json.dumps({'request': request, 'prepared': payload}, sort_keys=True).encode())
     files = list(prepared['references'])
     if request.get('storyboard'):
@@ -493,18 +509,19 @@ def fingerprint(store, request, prepared):
 
 def prepare_resume(store, request, directory):
     from . import passage_plans
+    from .takes import keep_saved_vocabulary
     saved = read_json(directory / 'prepared.json', {})
     passage_plans.verify_prompts(directory, saved)
-    return prepare(store, request, saved_prepared=saved)
+    return keep_saved_vocabulary(prepare(store, request, saved_prepared=saved), saved)
 
 
-def produce(store, request, prepared, context, *, resume=False):
+def produce(store, request, prepared, context, *, resume=False, render_plan=None):
     from . import vision_service
     with vision_service.for_request(request, prepared, context):
-        return _produce(store, request, prepared, context, resume=resume)
+        return _produce(store, request, prepared, context, resume=resume, render_plan=render_plan)
 
 
-def _produce(store, request, prepared, context, *, resume=False):
+def _produce(store, request, prepared, context, *, resume=False, render_plan=None):
     from . import passage_plans
     directory = context.log_path.parent
     if resume:
@@ -531,6 +548,12 @@ def _produce(store, request, prepared, context, *, resume=False):
         context.command([sys.executable, '-u', '-m', 'mmv.worlds', 'harvest', str(store.home), str(directory)],
                         progress_path=directory / 'progress.json')
         return read_json(directory / 'result.json')
+    # A draft render does exactly what its quote approved: these passages, reusing these clips, as a test or in full.
+    approved_path = directory / 'render-approved.json'
+    if render_plan:
+        write_json(approved_path, render_plan)
+    elif approved_path.exists():
+        approved_path.unlink()
     context.update('Starting original Mondo production pipeline', 1)
     try:
         context.command([sys.executable, '-u', '-m', 'mmv.worker', 'produce', str(store.home), str(directory), *(['resume'] if resume else [])],
@@ -558,5 +581,9 @@ def _produce(store, request, prepared, context, *, resume=False):
         raise
     if request['kind'] == 'harvest':
         return read_json(directory / 'result.json')
+    if request.get('prompts_only') and not resume:
+        return read_json(directory / 'prompts-ready.json')
+    if render_plan and render_plan.get('test'):
+        return read_json(directory / 'test-render.json')
     result = read_json(directory / 'output.json')
     return {'file': context.record['id'] + '/' + result['file'], 'duration': result['duration']}

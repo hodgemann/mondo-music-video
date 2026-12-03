@@ -438,9 +438,9 @@ class PublicAppTests(unittest.TestCase):
         import tomllib
         root = Path(__file__).resolve().parents[1]
         project = tomllib.loads((root / "pyproject.toml").read_text())
-        self.assertEqual(api_version()["version"], "1.12.4")
+        self.assertEqual(api_version()["version"], "1.12.5")
         self.assertEqual(project["project"]["version"], MGL_APP_VERSION)
-        self.assertIn("1.12.4", (root / "README.md").read_text())
+        self.assertIn("1.12.5", (root / "README.md").read_text())
         self.assertEqual(self.client.get("/api/version").json(), api_version())
 
     def test_quick_start_button_dialog_and_endpoint(self):
@@ -1202,6 +1202,19 @@ class PublicAppTests(unittest.TestCase):
             queue = self.wait_queue()
         produce.assert_not_called()
         self.assertEqual(queue["tickets"][-1]["state"], "interrupted")
+
+    def test_queue_resume_of_a_prompts_only_ticket_never_renders(self):
+        ticket = self.client.post("/api/queue", json={"quote_id": self.queue_quote(prompts_only=True)["id"]}).json()
+        draft = self.home / "runs" / "draft_ready"
+        draft.mkdir(parents=True)
+        write_json(draft / "prompts-ready.json", {"run_id": "draft_ready"})
+        write_json(draft / "consent.json", {"accepted": True})
+        self.mark_ticket(ticket["id"], state="pending", resume_run="draft_ready")
+        with patch("mmv.production.produce") as produce:
+            self.client.post("/api/queue/start").raise_for_status()
+            queue = self.wait_queue()
+        produce.assert_not_called()
+        self.assertEqual(queue["tickets"][0]["state"], "complete", queue["tickets"][0]["message"])
 
     def test_queue_resume_that_would_recharge_a_writer_is_held(self):
         ticket = self.client.post("/api/queue", json={"quote_id": self.queue_quote()["id"]}).json()

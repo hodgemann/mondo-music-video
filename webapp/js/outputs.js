@@ -244,7 +244,10 @@ function promptVersionControls(seg, data, sourceRunId, showText, reload) {
   cancelBtn.onclick = () => { editor.hidden = true; };
   checkBtn.onclick = handle(async () => {
     if (!area.value.trim()) throw new Error("The prompt is empty.");
-    await runPrompt("edit", { prompt: area.value, confirm: true }, `Checking the edited prompt for ${seg.segment_id}…`);
+    const charge = data.edit_charge || {};
+    if (charge.api_writer && !window.confirm(`The semantic director critic checks this edit with your API writer, which may charge for the call (estimate about $${Number(charge.estimate_usd || 0).toFixed(2)}). Check the edit?`)) return;
+    await runPrompt("edit", { prompt: area.value, confirm: true, accept_writer_cost: Boolean(charge.api_writer) },
+      `Checking the edited prompt for ${seg.segment_id}…`);
   });
   bar.append(select, useBtn, editBtn, writeBtn);
   wrap.append(bar, steerDetails, problems, editor);

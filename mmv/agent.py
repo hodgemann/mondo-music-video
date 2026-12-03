@@ -13,7 +13,7 @@ import uuid
 from pathlib import Path
 
 AGENT_SETTINGS = {
-    "auto_updates", "auto_collapse_panels", "h3_tag_normalizer", "backend", "writer_url", "writer_model", "writer_mode", "writer_call_estimate",
+    "auto_updates", "auto_collapse_panels", "h3_tag_normalizer", "writer_retry_429", "writer_retry_delays", "backend", "writer_url", "writer_model", "writer_mode", "writer_call_estimate",
     "vision_url", "vision_model", "vision_call_estimate", "laya_model_dir", "laya_device", "h3_models", "workflow_preset",
     "writer_api_profile", "vision_api_profile", "video_api_profile", "comfy_url", "comfy_sdk_url",
 }
@@ -463,10 +463,12 @@ class AgentClient:
                    **({"direction": str(direction).strip()} if direction else {})}
         return self._json("POST", self._prompt_url(output_file, segment_id, "rewrite"), payload)
 
-    def edit_prompt(self, output_file, segment_id, prompt, confirm=False):
+    def edit_prompt(self, output_file, segment_id, prompt, confirm=False, accept_writer_cost=False):
         """Check a hand-edited prompt with the Mondo checks and Laya review (confirm=True). It becomes the passage's prompt
-        only if it passes; otherwise it is kept as a version marked not passed."""
-        return self._json("POST", self._prompt_url(output_file, segment_id, "edit"), {"prompt": prompt, "confirm": bool(confirm)})
+        only if it passes; otherwise it is kept as a version marked not passed. With the semantic director critic on and
+        an API writer, the check makes one writer call: pass accept_writer_cost=True (see the breakdown's edit_charge)."""
+        return self._json("POST", self._prompt_url(output_file, segment_id, "edit"),
+                          {"prompt": prompt, "confirm": bool(confirm), "accept_writer_cost": bool(accept_writer_cost)})
 
     def select_prompt_take(self, output_file, segment_id, prompt_take_id):
         """Make a passed prompt version (e.g. 'prompt1', the original) the passage's prompt."""
@@ -482,6 +484,43 @@ class AgentClient:
         """Copy a finished production into an editing package under the app's data folder (never published)."""
         return self._json("POST", "/api/outputs/" + urllib.parse.quote(run_id, safe="") + "/package",
                           {"zip": bool(zip_it), "allow_private_actors": bool(allow_private_actors)})
+
+    def read_run_prompts(self, run_id):
+        """Read saved passage prompts for a run (including prompts-only runs awaiting approval before render)."""
+        return self._json("GET", f"/api/runs/{urllib.parse.quote(run_id, safe='')}/prompts")
+
+    def update_run_prompt(self, run_id, segment_id, prompt, confirm=False, accept_writer_cost=False):
+        """Check a hand-edited passage prompt of a prompts-only draft with the Mondo checks and Laya review (confirm=True).
+        Starts the single operation; a passing edit replaces the prompt and voids that passage's test clip, a failing one
+        changes nothing. With the semantic director critic on and an API writer, also pass accept_writer_cost=True."""
+        return self._json("PUT", f"/api/runs/{urllib.parse.quote(run_id, safe='')}/prompts/{urllib.parse.quote(segment_id, safe='')}",
+                          {"prompt": prompt, "confirm": bool(confirm), "accept_writer_cost": bool(accept_writer_cost)})
+
+    def download_run_clip(self, run_id, segment_id, destination):
+        """Save a prompts-only draft's rendered test clip for one passage; existing files are never overwritten."""
+        return self._save("GET", f"/api/runs/{urllib.parse.quote(run_id, safe='')}/renders/{urllib.parse.quote(segment_id, safe='')}",
+                          destination)
+
+    def preview_render_prompts(self, run_id, segments=None):
+        """Request a render preview quote for reviewed prompts in a prompts-only run; pass optional segments (e.g. ['seg000']) for a single-passage test render. Requires start(..., consent=True)."""
+        payload = {"segments": list(segments)} if segments else {}
+        return self._json("POST", f"/api/runs/{urllib.parse.quote(run_id, safe='')}/render/quote", payload)
+
+    def rewrite_run_prompt(self, run_id, segment_id, confirm=False, accept_writer_cost=False, seed=None,
+                           world_id=None, direction=None):
+        """Regenerate one passage prompt on a prompts-ready run before rendering (confirm=True; API writers also need accept_writer_cost=True)."""
+        payload = {
+            "confirm": bool(confirm),
+            "accept_writer_cost": bool(accept_writer_cost),
+            **({"seed": int(seed)} if seed is not None else {}),
+            **({"world_id": str(world_id).strip()} if world_id else {}),
+            **({"direction": str(direction).strip()} if direction else {}),
+        }
+        return self._json(
+            "POST",
+            f"/api/runs/{urllib.parse.quote(run_id, safe='')}/prompts/{urllib.parse.quote(segment_id, safe='')}/rewrite",
+            payload,
+        )
 
     def caption_fonts(self):
         return self._json("GET", "/api/captions/fonts")
@@ -639,6 +678,7 @@ def main(argv=None):
     edit_cmd.add_argument("segment_id")
     edit_cmd.add_argument("prompt_file")
     edit_cmd.add_argument("--confirm", action="store_true")
+    edit_cmd.add_argument("--accept-writer-cost", action="store_true")
     select_prompt_cmd = sub.add_parser("select-prompt-take", help="Make a passed prompt version the passage's prompt")
     select_prompt_cmd.add_argument("output_file")
     select_prompt_cmd.add_argument("segment_id")
@@ -649,6 +689,29 @@ def main(argv=None):
     select_opp = sub.add_parser("select-opp-sheet")
     select_opp.add_argument("prop_id")
     select_opp.add_argument("--use", default="")
+    run_prompts_cmd = sub.add_parser("run-prompts", help="Read saved passage prompts for a prompts-only or in-progress run")
+    run_prompts_cmd.add_argument("run_id")
+    update_run_prompt_cmd = sub.add_parser("update-run-prompt", help="Update a saved passage prompt from a file before rendering")
+    update_run_prompt_cmd.add_argument("run_id")
+    update_run_prompt_cmd.add_argument("segment_id")
+    update_run_prompt_cmd.add_argument("prompt_file")
+    update_run_prompt_cmd.add_argument("--confirm", action="store_true")
+    update_run_prompt_cmd.add_argument("--accept-writer-cost", action="store_true")
+    run_clip_cmd = sub.add_parser("download-run-clip", help="Save a prompts-only draft's test clip for one passage")
+    run_clip_cmd.add_argument("run_id")
+    run_clip_cmd.add_argument("segment_id")
+    run_clip_cmd.add_argument("destination")
+    render_prompts_cmd = sub.add_parser("preview-render-prompts", help="Quote rendering for reviewed prompts (or a subset via --segments)")
+    render_prompts_cmd.add_argument("run_id")
+    render_prompts_cmd.add_argument("--segments", default=None, help="Comma-separated passage IDs for test rendering, e.g. seg000")
+    rewrite_run_cmd = sub.add_parser("rewrite-run-prompt", help="Regenerate one passage prompt on a prompts-ready run before rendering")
+    rewrite_run_cmd.add_argument("run_id")
+    rewrite_run_cmd.add_argument("segment_id")
+    rewrite_run_cmd.add_argument("--seed", type=int, default=None)
+    rewrite_run_cmd.add_argument("--world", default=None)
+    rewrite_run_cmd.add_argument("--direction", default=None)
+    rewrite_run_cmd.add_argument("--confirm", action="store_true")
+    rewrite_run_cmd.add_argument("--accept-writer-cost", action="store_true")
     args = parser.parse_args(argv)
     try:
         client = AgentClient(args.url)
@@ -764,13 +827,34 @@ def main(argv=None):
             result = client.rewrite_prompt(args.output_file, args.segment_id, args.confirm, args.accept_writer_cost,
                                            seed=args.seed, world_id=args.world, direction=args.direction)
         elif args.command == "edit-prompt":
-            result = client.edit_prompt(args.output_file, args.segment_id, Path(args.prompt_file).read_text(encoding="utf-8"), args.confirm)
+            result = client.edit_prompt(args.output_file, args.segment_id, Path(args.prompt_file).read_text(encoding="utf-8"), args.confirm,
+                                        accept_writer_cost=args.accept_writer_cost)
         elif args.command == "select-prompt-take":
             result = client.select_prompt_take(args.output_file, args.segment_id, args.prompt_take_id)
         elif args.command == "reassemble-output":
             result = client.reassemble_output(args.output_file, json.loads(args.takes) if args.takes else None)
         elif args.command == "select-opp-sheet":
             result = client.select_opp_sheet(args.prop_id, args.use)
+        elif args.command == "run-prompts":
+            result = client.read_run_prompts(args.run_id)
+        elif args.command == "update-run-prompt":
+            result = client.update_run_prompt(args.run_id, args.segment_id, Path(args.prompt_file).read_text(encoding="utf-8"),
+                                              confirm=args.confirm, accept_writer_cost=args.accept_writer_cost)
+        elif args.command == "download-run-clip":
+            result = client.download_run_clip(args.run_id, args.segment_id, args.destination)
+        elif args.command == "preview-render-prompts":
+            segs = [s.strip() for s in args.segments.split(",") if s.strip()] if args.segments else None
+            result = client.preview_render_prompts(args.run_id, segments=segs)
+        elif args.command == "rewrite-run-prompt":
+            result = client.rewrite_run_prompt(
+                args.run_id,
+                args.segment_id,
+                confirm=args.confirm,
+                accept_writer_cost=args.accept_writer_cost,
+                seed=args.seed,
+                world_id=args.world,
+                direction=args.direction,
+            )
         else:
             result = client.inspect(args.command)
         print(json.dumps(result, indent=2, allow_nan=False))

@@ -5,6 +5,9 @@ The user-facing instruction is simply:
 > Install this: https://github.com/hodgemann/mondo-music-video
 
 This is the installation handoff for an agent with terminal/filesystem access.
+For interactive turn-by-turn tailoring that walks the user through one decision at a time
+after auditing their system, also follow the companion
+[Guided Agent Install Interview ("Grill-Me" Playbook)](AGENT_INSTALL_INTERVIEW.md).
 Do the work, including choosing and configuring suitable models. Ask the user
 only for material choices, credentials and download approval. Do not hand back
 a list of commands for them to run when you can run those commands yourself.

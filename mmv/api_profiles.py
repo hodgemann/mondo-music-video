@@ -76,7 +76,7 @@ def save_profile(store, name, role, config, key=""):
             if settings["writer_mode"] != "api":
                 raise ValueError("Writer API profiles require writer_mode=api")
             settings["writer_launch"] = ""
-    elif settings["backend"] not in ("wavespeed", "seedance_2", "seedance_2_5"):
+    elif settings["backend"] not in ("wavespeed", "seedance_2", "seedance_2_5", "wan_2_6"):
         raise ValueError("Choose a supported hosted video backend before saving a video API profile")
     if not isinstance(key, str) or any(ord(c) < 33 or ord(c) > 126 for c in key):
         raise ValueError("Invalid API key format")

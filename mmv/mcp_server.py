@@ -471,12 +471,14 @@ def create_server(base_url=None):
         return invoke(client.rewrite_prompt, output_file, segment_id, confirm, accept_writer_cost, seed, world_id, direction)
 
     @server.tool()
-    def edit_prompt(output_file: str, segment_id: str, prompt: str, confirm: bool) -> dict[str, Any]:
+    def edit_prompt(output_file: str, segment_id: str, prompt: str, confirm: bool,
+                    accept_writer_cost: bool = False) -> dict[str, Any]:
         """Check a hand-edited passage prompt with the same Mondo checks and Laya review as a written one (confirm=true;
-        local, no writer call). Sealed passages get the closing rigging sentence added as usual. If it passes it becomes
-        the passage's prompt; if not, the operation fails and the text is kept as a version marked not passed, with its
-        problems, for another edit. Edits never skip the checks."""
-        return invoke(client.edit_prompt, output_file, segment_id, prompt, confirm)
+        local, no writer call unless the production uses the semantic director critic, whose one call on an API writer
+        needs accept_writer_cost=true; see the breakdown's edit_charge). Sealed passages get the closing rigging sentence
+        added as usual. If it passes it becomes the passage's prompt; if not, the operation fails and the text is kept as
+        a version marked not passed, with its problems, for another edit. Edits never skip the checks."""
+        return invoke(client.edit_prompt, output_file, segment_id, prompt, confirm, accept_writer_cost)
 
     @server.tool()
     def select_prompt_take(output_file: str, segment_id: str, prompt_take_id: str) -> dict[str, Any]:
@@ -490,6 +492,36 @@ def create_server(base_url=None):
         (subliminal flashes and burned captions are reapplied from the original plan). Earlier final versions are kept
         as numbered files. Starts the single operation; the result lists versions and any effect warnings."""
         return invoke(client.reassemble_output, output_file, selected_takes)
+
+    @server.tool(annotations=ToolAnnotations(read_only_hint=True))
+    def read_run_prompts(run_id: str) -> dict[str, Any]:
+        """Read saved passage prompts for a run (including a prompts_only run stopped before rendering)."""
+        return invoke(client.read_run_prompts, run_id)
+
+    @server.tool()
+    def update_run_prompt(run_id: str, segment_id: str, prompt: str, confirm: bool,
+                          accept_writer_cost: bool = False) -> dict[str, Any]:
+        """Check a hand-edited passage prompt of a prompts-only draft through the Mondo checks and Laya review, as one
+        operation (requires confirm=true). A passing edit replaces the prompt and voids that passage's test clip; a failing
+        one changes nothing (read the log and the validation file). With the semantic director critic on and an API writer,
+        accept_writer_cost=true is also required. Then read_run_prompts to see the result."""
+        return invoke(client.update_run_prompt, run_id, segment_id, prompt, confirm, accept_writer_cost)
+
+    @server.tool()
+    def download_run_clip(run_id: str, segment_id: str, destination: str) -> dict[str, Any]:
+        """Save a prompts-only draft's rendered test clip for one passage to a user-selected path; never overwrites."""
+        return invoke(client.download_run_clip, run_id, segment_id, destination)
+
+    @server.tool()
+    def preview_render_prompts(run_id: str, segments: list[str] | None = None) -> dict[str, Any]:
+        """Preview rendering for reviewed prompts in a prompts-only run. Pass optional `segments` (e.g. `['seg000']`) for a single-passage test render on any backend; already-rendered test clips are reused automatically on full render. Returns a quote that requires start_production(quote_id, consent=True) before any render starts."""
+        return invoke(client.preview_render_prompts, run_id, segments)
+
+    @server.tool()
+    def rewrite_run_prompt(run_id: str, segment_id: str, confirm: bool, accept_writer_cost: bool = False,
+                           seed: int | None = None, world_id: str | None = None, direction: str | None = None) -> dict[str, Any]:
+        """Regenerate one passage prompt on a prompts-ready run before rendering through Mondo's writer, checks, and Laya review (invalidates any cached test clip for that segment). Requires confirm=true; API writers also require accept_writer_cost=true."""
+        return invoke(client.rewrite_run_prompt, run_id, segment_id, confirm, accept_writer_cost, seed, world_id, direction)
 
     @server.tool()
     def export_production_package(run_id: str, zip: bool = False, allow_private_actors: bool = False) -> dict[str, Any]:

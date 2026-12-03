@@ -19,10 +19,22 @@ from pathlib import Path
 from .storage import Storage, default_home, inside, write_json
 
 
+def runtime_source_info() -> dict[str, str]:
+    """Identify the active Python executable and package directory to aid installation troubleshooting."""
+    package_dir = Path(__file__).resolve().parent
+    install_mode = "site-packages" if any(part in ("site-packages", "dist-packages") for part in package_dir.parts) else "editable-or-source"
+    return {
+        "python_executable": sys.executable,
+        "package_path": str(package_dir),
+        "install_mode": install_mode,
+    }
+
+
 def doctor(store):
     settings = store.settings()
     import importlib.util
-    report = {"platform": platform.system(), "architecture": platform.machine(),
+    report = {**runtime_source_info(),
+              "platform": platform.system(), "architecture": platform.machine(),
               "python": platform.python_version(), "data_directory": str(store.home),
               "ffmpeg": shutil.which("ffmpeg"), "ffprobe": shutil.which("ffprobe"),
               "local_workflow_configured": bool(settings["workflow_map_path"]),
@@ -82,8 +94,8 @@ def configure(store):
         answer = input(f"{label} [{old}]: ").strip()
         return answer or old
 
-    choices = ("local_h3", "comfy_sdk_h3", "wavespeed", "seedance_2", "seedance_2_5")
-    backend = ask("Default renderer (local_h3, comfy_sdk_h3, wavespeed, seedance_2, seedance_2_5)", settings["backend"])
+    choices = ("local_h3", "comfy_sdk_h3", "wavespeed", "seedance_2", "seedance_2_5", "wan_2_6")
+    backend = ask("Default renderer (local_h3, comfy_sdk_h3, wavespeed, seedance_2, seedance_2_5, wan_2_6)", settings["backend"])
     if backend not in choices:
         raise ValueError("Unknown renderer")
     settings["backend"] = backend
@@ -294,6 +306,8 @@ def main(argv=None):
                         os.execve(sys.executable, [sys.executable, '-m', 'mmv.setup', *arguments], environment)
                     import uvicorn
                     from webapp.mondo_web import create_app
+                    info = runtime_source_info()
+                    print(f"Active Python: {info['python_executable']} | Package source: {info['package_path']} ({info['install_mode']})", flush=True)
                     uvicorn.run(create_app(store.home), host="127.0.0.1", port=args.port, workers=1,
                                 timeout_graceful_shutdown=5)
     except (ValueError, OSError) as exc:

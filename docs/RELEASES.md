@@ -1,5 +1,23 @@
 # Releases
 
+## 1.12.5 — Review prompts before rendering, test renders, director checks, Wan 2.6
+
+Credit: [hellonearthis](https://github.com/hellonearthis) for fork revisions `654ac26`, `b65ec36` and `1384edd` (fork versions 1.12.10–1.12.16), reviewed at exact head `1384edd` with a read-only Codex review.
+
+- **Prompts only, then review.** Tick **Prompts only** on a music video or ident to write and check every prompt without opening or paying the renderer. **Review & approve prompts** lists the passages. A hand edit is checked by the Mondo checks and Laya review before it replaces anything, and **Rewrite with AI** writes one passage anew. Both use the same confirmation and writer-cost acceptance as passage takes.
+- **Test renders.** Render chosen passages first on any renderer, watch them inline, and approve the full render later. Finished test clips are reused at no charge. A render quote is tied to the prompts and clips it priced, so a change before you accept asks for a new preview. A test render never assembles a video.
+- **Strict Director mode (opt-in, music videos).** It treats your direction, storyboard and custom vocabulary as hard limits. It keeps calm or lullaby directions out of chaotic montages, and it blocks unrequested camera shake, effects such as confetti or soot, broken "stay awake" directions and moderation-sensitive wording. Off, nothing changes.
+- **Semantic director critic (opt-in, music videos).** One extra writer call per passage checks wardrobe swaps, surreal mutations, wrong habitats and storyboard contradictions. The preview counts the call.
+- **Hosted Wan 2.6 renderer (`wan_2_6`).** Runs Alibaba Wan 2.6 through WaveSpeed: text-only or with up to three references, 5 or 10 s passages, 720p or 1080p, landscape or portrait. Reference clips are priced at their duration plus 5 s, as WaveSpeed bills them. Each submission is recorded before it is sent, so a rerun fetches an accepted job instead of paying again, and a submission with no known outcome is never resent blind. Verified with mock services only.
+- **Writer retry setting (off by default).** The writer can wait and retry after an HTTP 429 rate limit, and after a 502/503/504 gateway error from a local writer, with configurable delays that honor `Retry-After`. A paid writer call is never resent.
+- **Diagnostics.** Startup and `doctor` show which Python and package folder are running, and `/api/status` reports it too. A renderer's content rejection names the passage and the prompt file. [Platforms](https://github.com/hodgemann/mondo-music-video/blob/main/docs/PLATFORMS.md) explains editable installs.
+- **Guided install interview.** [AGENT_INSTALL_INTERVIEW.md](https://github.com/hodgemann/mondo-music-video/blob/main/docs/AGENT_INSTALL_INTERVIEW.md) walks setup one decision at a time, keeping the single download approval and the signer acceptance.
+- **Fixed: a checked ident edit was not saved.** Editing an ident prompt passed its checks but kept the old text. The edit is saved now.
+- **Resume follows the review.** Resuming a stopped prompts-only draft or test render goes through the draft's own quote, and a render does exactly what its quote approved.
+- **Agents.** `read_run_prompts`, `update_run_prompt`, `rewrite_run_prompt`, `preview_render_prompts` and `download_run_clip` (CLI `run-prompts`, `update-run-prompt`, `rewrite-run-prompt`, `preview-render-prompts`, `download-run-clip`); the MCP server has 82 tools.
+
+Integration fixes: in the fork, the browser module would not load (a repeated declaration), so the whole UI failed. A hand edit was saved without the Mondo checks or Laya. The moderation wording checks ran by default. The critic's calls were missing from the quote. The writer retry could resend paid calls. Render quotes were not bound to the prompts they priced, and testing an ident's only passage finished the video. The Wan adapter used a request format, sizes, durations and reference prices that differ from WaveSpeed's published contract. Each is corrected, and a browser-module parse test now guards the first. The prompting scheme pins are unchanged. No paid or GPU call was made for this integration.
+
 ## 1.12.4 — Storyboard cleanup, more thematic Worlds, and measured code paths
 
 Credit: [hellonearthis](https://github.com/hellonearthis) for fork revisions `f814ecf` and `2389f58`, reviewed at exact head `2389f58` with a bounded Claude Haiku 5.5 review.

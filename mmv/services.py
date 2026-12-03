@@ -453,8 +453,8 @@ def check_required_services(store, request: dict, resume: bool = False) -> list[
                 "or configure laya_model_dir in Settings before starting production."
             )
 
-    # ComfyUI is needed for local_h3 backend
-    if backend == "local_h3":
+    # ComfyUI is needed for local_h3 backend (unless writing prompts only)
+    if backend == "local_h3" and not (request.get("prompts_only") and not resume):
         comfy = services.get("comfy", {})
         if not comfy.get("available") and not comfy.get("has_launch"):
             endpoint = comfy.get("url") or "unconfigured"
@@ -465,7 +465,7 @@ def check_required_services(store, request: dict, resume: bool = False) -> list[
             )
 
     # Quality vision is launched by Mondo on its own port from writer_launch; style harvest uses another endpoint.
-    if kind == "video" and request.get("vision_quality_check"):
+    if kind == "video" and request.get("vision_quality_check") and not (request.get("prompts_only") and not resume):
         quality = services.get("vision_quality", {})
         if not quality.get("available") and not quality.get("has_launch"):
             errors.append(

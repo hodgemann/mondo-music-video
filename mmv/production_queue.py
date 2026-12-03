@@ -227,6 +227,9 @@ def _plan_resume(store, ticket, control):
     directory = store.home / "runs" / identifier(ticket["resume_run"])
     if (directory / "output.json").exists():
         return {"finished": True}
+    if ticket["request"].get("prompts_only"):
+        # A prompts-only ticket ends at its reviewed prompts; resuming it must never go on to render.
+        return {"finished": True} if (directory / "prompts-ready.json").is_file() else None
     consent = read_json(directory / "consent.json", {})
     if not consent.get("accepted") or not prompts_complete(directory):
         return None

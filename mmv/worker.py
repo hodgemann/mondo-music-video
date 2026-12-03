@@ -8,10 +8,11 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from urllib.parse import urlparse
 from .engine.backends.local_h3 import h3_cast_kwargs
-from . import writer_usage, storyboard
+from . import writer_usage, storyboard, director_guard
 from .dance import is_blocking as dance_blocking
 from .instruments import is_blocking as instrument_blocking
 
@@ -19,6 +20,51 @@ from .instruments import is_blocking as instrument_blocking
 def blocking_for(request, blocking):
     """Which findings force a rewrite: only integrity problems, or every finding when the request asks for strict dance/instrument checks."""
     return (lambda problem: True) if request.get('strict_prompt_checks') else blocking
+
+
+def _call_writer_with_retry(call_fn, settings, *, sleep_fn=time.sleep, log_fn=print):
+    """Call the writer once, or back off on transient errors when `writer_retry_429` is enabled. A 429 is a refusal before
+    any work, so it is retried for every writer; a gateway error (502/503/504) may leave a paid call billed, so it is
+    retried only for a local writer (`writer_usage.retryable_statuses`)."""
+    retryable = writer_usage.retryable_statuses(settings)
+    captured = {}
+    ok, text, error = writer_usage.observe(call_fn, captured)
+    status = captured.get('http_status')
+    if not ok and settings.get('writer_retry_429') and status in retryable:
+        delays = writer_usage.parse_retry_delays(settings.get('writer_retry_delays'))
+        total = len(delays)
+        for retry_idx, fallback in enumerate(delays, start=1):
+            delay = writer_usage.parse_retry_after(
+                captured.get('retry_after'),
+                fallback=fallback,
+                maximum=max(300.0, fallback),
+            )
+            message = f"Writer transient error (HTTP {status}); waiting {delay:.0f}s before retry {retry_idx}/{total}..."
+            try:
+                log_fn(message, flush=True)
+            except TypeError:
+                log_fn(message)
+            sleep_fn(delay)
+            captured = {}
+            ok, text, error = writer_usage.observe(call_fn, captured)
+            status = captured.get('http_status')
+            if ok or status not in retryable:
+                break
+    return ok, text, error, captured
+
+
+_MODERATION_TERMS = ("sensitive", "moderation", "safety", "policy", "nsfw", "content filter", "flagged")
+
+
+def _format_render_error(exc, segment_id, backend_name, prompts_path):
+    """Add actionable prompt-location context when a renderer rejects a passage for moderation/content reasons."""
+    err_str = str(exc).lower()
+    if any(term in err_str for term in _MODERATION_TERMS):
+        return ValueError(
+            f"Renderer ({backend_name}) rejected passage '{segment_id}' during content/moderation screening: {exc}. "
+            f"Inspect or edit the submitted prompt in {prompts_path} under '{segment_id}' before re-running."
+        )
+    return None
 
 
 from .workflow_presets import map_steps
@@ -199,9 +245,10 @@ def run(home, directory, *, resume=False, rewrite=None):
         write_json(directory / 'progress.json', {'message': message, 'progress': value})
     ctx_size = writer_usage.launch_context(settings)
     def llm(system, user, label=None):
-        captured = {}
-        ok, text, error = writer_usage.observe(
-            lambda: call_llm(None, system, user, .7, 4096, 900, profile=(settings, store.key('MMV_WRITER_API_KEY'))), captured)
+        ok, text, error, captured = _call_writer_with_retry(
+            lambda: call_llm(None, system, user, .7, 4096, 900, profile=(settings, store.key('MMV_WRITER_API_KEY'))),
+            settings,
+        )
         if not ok:
             mode = "local llama.cpp" if settings.get('writer_mode') == 'local' else "API writer"
             endpoint = runtime.safe_endpoint(settings.get('writer_url', ''))
@@ -285,7 +332,7 @@ def run(home, directory, *, resume=False, rewrite=None):
         gpu_before_writer = gpu_memory.gpu_memory()
         writer_process = None
         candidate = (rewrite or {}).get('candidate')
-        if settings['writer_mode'] == 'local' and candidate is None:
+        if settings['writer_mode'] == 'local' and (candidate is None or request.get('semantic_director_critic')):
             if not runtime.http_ok(settings['writer_url'].rstrip('/') + '/models'):
                 try:
                     command = json.loads(settings['writer_launch'])
@@ -339,6 +386,7 @@ def run(home, directory, *, resume=False, rewrite=None):
                 if request['title'] not in candidate: raise ValueError('The edited ident prompt must contain the exact requested title')
                 if too_long := length_problems(candidate, prompt_limit): raise ValueError(too_long[0])
                 prompts[plan.segments[0].segment_id] = candidate
+                write_json(directory / 'prompts.json', prompts)     # the checked edit is the passage's prompt now
             if reuse_prompts and cache_file.exists() and (cleared_at <= 0 or cache_file.stat().st_mtime >= cleared_at):
                 try:
                     cached = read_json(cache_file)
@@ -433,6 +481,8 @@ def run(home, directory, *, resume=False, rewrite=None):
                     job['instrument_performance'] = instruments.job(ipass, instrument_plan, tags)
                 if prepared.get('storyboard'):
                     job['storyboard'] = storyboard.writer_context(prepared['storyboard'], seg.segment_id)
+                if constraints := director_guard.director_job_constraints(request, job.get('storyboard')):
+                    job['director_constraints'] = constraints
                 if request['conceptual_theme']: job['conceptual_theme'] = request['conceptual_theme']
                 if rewrite and candidate is None and rewrite.get('direction'):
                     steer = str(rewrite['direction']).strip()
@@ -461,6 +511,11 @@ def run(home, directory, *, resume=False, rewrite=None):
                     cache_validators.append(lambda prompt: list(filter(instrument_blocks, instruments.problems(prompt, cached_shot_bodies(prompt), seg, ipass, instrument_plan, tags))))
                 if request.get('strict_prompt_checks'):
                     dance_version += '-strict'
+                if request.get('strict_director_mode'):
+                    dance_version += '-strict-director'
+                    cache_validators.append(lambda prompt: director_guard.prompt_guard_problems(prompt, request, storyboard_ctx=job.get('storyboard')))
+                if request.get('semantic_director_critic'):
+                    dance_version += '-semantic-critic'
                 if prompt_limit:
                     cache_validators.append(lambda prompt: length_problems(prompt, prompt_limit))
                 if reuse_prompts:
@@ -493,6 +548,7 @@ def run(home, directory, *, resume=False, rewrite=None):
                                 + (lipsync.lipsync_problems(prompt, bodies, seg, sing, *lipsync.cast_refs(cast_entries, sing['actor_id'])) if singing else [])
                                 + (list(filter(dance_blocks, dance.dance_problems(prompt, bodies, seg, dpass, dance_plan))) if dancing else [])
                                 + (list(filter(instrument_blocks, instruments.problems(prompt, bodies, seg, ipass, instrument_plan, tags))) if performing else [])
+                                + director_guard.prompt_guard_problems(prompt, request, storyboard_ctx=job.get('storyboard'))
                                 + length_problems(prompt, prompt_limit))
                     if not problems:
                         progress(f'Laya reviewing the edited prompt for passage {index+1}', 20)
@@ -501,6 +557,15 @@ def run(home, directory, *, resume=False, rewrite=None):
                                  'style_digest':prepared['style'].get('style_card',prepared['style']['direction']), 'cast_digest':seg_cast_block}
                         response, problems = validator.run_clipboard(prompt,seg,tags,silent_mouths=seg_silent,state=state)
                         write_json(directory / f'{seg.segment_id}.laya-response-edit.json', response)
+                    if not problems and request.get('semantic_director_critic'):
+                        critic_sys, critic_user = director_guard.build_semantic_critic_messages(
+                            prompt, request, storyboard_ctx=job.get('storyboard'), cast_digest=seg_cast_block)
+                        critic_raw = llm(critic_sys, critic_user, label=f"{seg.segment_id} (director critic edit)")
+                        critic_problems, critic_unclear = director_guard.semantic_critic_verdict(critic_raw)
+                        write_json(directory / f'{seg.segment_id}.director-critic-edit.json', {'raw': critic_raw, 'issues': critic_problems, 'indeterminate': critic_unclear})
+                        if critic_unclear:
+                            print(f'{seg.segment_id}: the semantic director critic gave no readable verdict; its check is not counted', flush=True)
+                        problems = list(problems) + critic_problems
                     if problems:
                         write_json(directory / f'{seg.segment_id}.validation-edit.json', problems)
                         raise ValueError(f'{seg.segment_id}: the edited prompt did not pass the Mondo checks and Laya review: '
@@ -552,6 +617,7 @@ def run(home, directory, *, resume=False, rewrite=None):
                                     + (lipsync.lipsync_problems(prompt, response.shot_bodies, seg, sing, *lipsync.cast_refs(cast_entries, sing['actor_id'])) if singing else [])
                                     + list(filter(dance_blocks, found_dance))
                                     + instrument_problems
+                                    + director_guard.prompt_guard_problems(prompt, request, storyboard_ctx=job.get('storyboard'))
                                     + length_problems(prompt, prompt_limit))
                     except (ValidationError, TypeError, AttributeError, KeyError) as exc:
                         prompt = None
@@ -574,6 +640,16 @@ def run(home, directory, *, resume=False, rewrite=None):
                         clip = validator.last_clipboard_request if hasattr(validator, 'last_clipboard_request') else validator.build_clipboard_request(prompt,seg,tags,silent_mouths=seg_silent,state=state)
                         write_json(directory / f'{seg.segment_id}.laya-request-{call+1}.json', clip)
                         write_json(directory / f'{seg.segment_id}.laya-response-{call+1}.json', response)
+                    if not problems and request.get('semantic_director_critic'):
+                        progress(f'Semantic director critic checking passage {index+1} of {len(plan.segments)}', 5 + int(25*index/len(plan.segments)))
+                        critic_sys, critic_user = director_guard.build_semantic_critic_messages(
+                            prompt, request, storyboard_ctx=job.get('storyboard'), cast_digest=seg_cast_block)
+                        critic_raw = llm(critic_sys, critic_user, label=f"{seg.segment_id} (director critic)")
+                        critic_problems, critic_unclear = director_guard.semantic_critic_verdict(critic_raw)
+                        write_json(directory / f'{seg.segment_id}.director-critic-{call+1}.json', {'raw': critic_raw, 'issues': critic_problems, 'indeterminate': critic_unclear})
+                        if critic_unclear:
+                            print(f'{seg.segment_id}: the semantic director critic gave no readable verdict; its check is not counted', flush=True)
+                        problems = list(problems) + critic_problems
                     if not problems:
                         if advice:
                             write_json(directory / f'{seg.segment_id}.advice.json', {'prompt_sha256': hashlib.sha256(prompt.encode()).hexdigest(), 'advice': advice})
@@ -631,6 +707,16 @@ def run(home, directory, *, resume=False, rewrite=None):
             takes.save_passage_vocabulary(directory, rewrite['segment'], takes.passage_vocabulary(asdict(segment)))
         progress(f"Prompt for {rewrite['segment']} validated", 100)
         return prompts[rewrite['segment']]
+    if request.get('prompts_only') and not resume:
+        write_json(directory / 'prompts-ready.json', {
+            'run_id': directory.name,
+            'kind': request['kind'],
+            'title': request.get('title') or '',
+            'backend': request['backend'],
+            'passages': [s.segment_id for s in plan.segments],
+        })
+        progress('All prompts validated and ready for review; stopped before rendering', 100)
+        return
     progress('All prompts validated; opening renderer', 32)
     def start_comfy():
         # Returns a handle only when this production launched ComfyUI; None means it was already running.
@@ -643,6 +729,10 @@ def run(home, directory, *, resume=False, rewrite=None):
         comfy_process = start_comfy()
     # A resumed run keeps passages whose original clip is already complete; only the rest are rendered.
     rendered = read_json(directory / 'renders.json', {}) if resume else {}
+    approved = read_json(directory / 'render-approved.json', None) if resume else None
+    target_segments = set(approved['targets']) if approved else None
+    approved_reuse = set(approved.get('reuse') or ()) if approved else set()
+    test_render = bool(approved and approved.get('test'))
     sheets = casting.sheet_paths(prepared['casting']) if prepared['casting'] else {}
     if instrument_plan:
         instruments.verify_assets(instrument_plan)
@@ -684,23 +774,34 @@ def run(home, directory, *, resume=False, rewrite=None):
                     audio_start_s=seg.audio_slice_start_s,audio_end_s=seg.audio_slice_end_s,
                     **h3_cast_kwargs(settings, request['backend'], cast_members))
             except Exception as exc:
+                prompts_path = directory / 'prompts.json'
+                print(f"Render failed on {seg.segment_id} ({request['backend']}). Review prompt in {prompts_path} under '{seg.segment_id}'.", flush=True)
                 err_str = str(exc).lower()
                 if any(term in err_str for term in ("connection refused", "winerror 10061", "offline", "unreachable", "failed to establish", "target machine actively refused")):
                     endpoint = runtime.safe_endpoint(settings.get('comfy_url', 'http://127.0.0.1:8188'))
                     raise ValueError(f"ComfyUI video renderer is offline or unreachable at {endpoint}: {exc}. Please check that ComfyUI is running.") from exc
+                moderation_err = _format_render_error(exc, seg.segment_id, request['backend'], prompts_path)
+                if moderation_err is not None:
+                    raise moderation_err from exc
                 raise
             video = result.get('video')
             if not video or not Path(video).is_file() or assemble.probe_frames(video) < seg.trim_frames:
                 raise ValueError('Renderer returned a missing or short clip; refusing an incomplete final video')
             return result
         for index, seg in enumerate(plan.segments):
+            if target_segments is not None and seg.segment_id not in target_segments:
+                continue
+            if seg.segment_id in approved_reuse and not finished_clip(rendered.get(seg.segment_id), seg.trim_frames):
+                # The approved quote counted this clip as already rendered; rendering it again would spend beyond it.
+                raise ValueError(f'The test clip for {seg.segment_id} that this render reuses is missing or incomplete. '
+                                 'Request a new preview to render it.')
             if finished_clip(rendered.get(seg.segment_id), seg.trim_frames):
                 progress(f'Musical passage {index+1} of {len(plan.segments)} already rendered; keeping it', 35+int(40*index/len(plan.segments)))
                 continue
             progress(f'Rendering musical passage {index+1} of {len(plan.segments)}', 35+int(40*index/len(plan.segments)))
             rendered[seg.segment_id] = render_passage(seg, seg.segment_id, render_seed(request)+seg.index)
             write_json(directory / 'renders.json', rendered)
-        if request['kind'] == 'video':
+        if request['kind'] == 'video' and not test_render:
             vision, vision_note = None, None
             if vision_wanted:
                 from . import quality
@@ -724,6 +825,14 @@ def run(home, directory, *, resume=False, rewrite=None):
             write_json(directory / 'renders.json', rendered)
     finally:
         backend.close_render()
+    if test_render:
+        rendered_list = sorted(sid for sid in target_segments if sid in rendered)
+        write_json(directory / 'test-render.json', {
+            'run_id': directory.name,
+            'rendered_segments': rendered_list,
+        })
+        progress(f"Test render complete for {', '.join(rendered_list or sorted(target_segments))}; review clip(s) before rendering the full production", 100)
+        return
     progress('Assembling frame-exact music video', 85)
     from . import final_assembly
     output = final_assembly.assemble(store, directory, request, read_json(directory / 'plan.json'), rendered)

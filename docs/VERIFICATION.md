@@ -1,4 +1,23 @@
-# Verification — 1.12.4
+# Verification — 1.12.5
+
+## 1.12.5 — Prompts-only review, test renders, director checks, Wan 2.6
+
+Mock services only. The full suite ran **906 passed, 142 subtests** with one failure,
+`test_browser.py::test_song_preview_setup_guide_and_status_fallback`. That live-status browser test is
+timing-sensitive on this machine: the unchanged 1.12.4 tree failed it in 5 of 7 runs and passed in 2, and
+this tree passed it in some runs; status latency was the same in both (about 1.4 ms per call).
+New and changed checks cover: checked draft edits (a failing edit leaves the prompt and test clip as they
+were; a passing one replaces the prompt, voids the clip and any outstanding quote), the draft quote bound to
+prompts and clips, a test render of an ident's only passage that does not assemble, Resume on a draft going
+through the draft quote, a prompts-only queue ticket that never renders, director checks off by default and
+negated brief terms, critic verdicts, the writer retry (429 for API writers, gateway errors only for a local
+writer), unchanged fingerprints with the new settings at their defaults, Wan's documented request format,
+sizes, durations and prices, its pending/accepted receipts, and an ES-module parse of every browser module
+(the fork's `production.js` failed it). The prompting scheme check is intact. A headless Firefox check of the
+live app on port 8091 showed version 1.12.5, the new controls (Strict Director and critic only on the video
+form), Wan in the renderer lists, the retry settings, every module importing, and no page errors. A local
+wheel included `mmv/director_guard.py` and `mmv/wan_backend.py` and no private files. No real render, paid
+call or GPU work was run, so Wan and the director checks are not verified against a real provider or render.
 
 ## 1.12.4 — Storyboard cleanup, thematic Worlds and performance
 

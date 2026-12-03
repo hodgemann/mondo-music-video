@@ -261,6 +261,34 @@ def _with_passage_vocabulary(segments: list, segment_id: str, vocabulary: dict) 
     return [updated(s) if f"seg{s['index']:03d}" == segment_id else s for s in segments]
 
 
+def keep_saved_vocabulary(prepared: dict, saved: dict) -> dict:
+    """`prepared` with each passage's saved vocabulary, so a re-prepared draft keeps the vocabulary its validated prompt
+    was written from (a passage rewrite draws new terms). Passages whose shots no longer line up are left as planned. Pure."""
+    def overlay(segments, saved_segments):
+        by_id = {f"seg{s['index']:03d}": s for s in saved_segments or [] if isinstance(s, dict) and "index" in s}
+        def kept(segment):
+            old = by_id.get(f"seg{segment['index']:03d}")
+            if not old or len(old.get("shots") or []) != len(segment.get("shots") or []):
+                return segment
+            return _with_passage_vocabulary([segment], f"seg{segment['index']:03d}", passage_vocabulary(old))[0]
+        return [kept(s) for s in segments or []]
+    kept = dict(prepared)
+    if prepared.get("segments") and saved.get("segments"):
+        kept["segments"] = overlay(prepared["segments"], saved["segments"])
+    plan, saved_plan = prepared.get("plan") or {}, saved.get("plan") or {}
+    if plan.get("segments") and saved_plan.get("segments"):
+        kept["plan"] = {**plan, "segments": overlay(plan["segments"], saved_plan["segments"])}
+    return kept
+
+
+def edit_charge(request: dict, prepared: dict) -> dict:
+    """What checking one hand-edited prompt may cost: only the opt-in semantic director critic calls the writer, so an
+    edit is free unless that check is on and the writer is an API service. Pure."""
+    settings = prepared.get("settings") or {}
+    api = bool(request.get("semantic_director_critic")) and settings.get("writer_mode", "local") != "local"
+    return {"api_writer": api, "estimate_usd": round(float(settings.get("writer_call_estimate") or 0), 4) if api else 0}
+
+
 def save_passage_vocabulary(directory: Path, segment_id: str, vocabulary: dict) -> None:
     """Write one passage's vocabulary to every saved copy of the plan: plan.json, and the plan and segments in prepared.json."""
     prepared = read_json(directory / "prepared.json", {})

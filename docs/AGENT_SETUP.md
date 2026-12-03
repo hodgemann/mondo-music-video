@@ -3,7 +3,9 @@
 The **MCP server** exposes executable tools. The **skill** explains how an agent
 should use those tools. They are complementary; an agent can also use the CLI
 helper without MCP. Everything calls the same local app, including its
-single-operation guard, OAP verification and preview/consent checks.
+single-operation guard, OAP verification and preview/consent checks. For guided
+first-time installation tailored to the user's hardware one question at a time,
+follow [AGENT_INSTALL_INTERVIEW.md](AGENT_INSTALL_INTERVIEW.md).
 
 ## Install optional MCP support
 
@@ -42,9 +44,9 @@ inspect the studio, upload selected media, preview/start/cancel productions,
 read logs, create/delete actors/styles, inspect/import/export OAP, draft/sign/verify
 OAP role agreements, download outputs, price (`estimate_upscale`) and start a requested Topaz export
 (installed or cloud; cloud needs `max_credits` from the user's approved estimate).
-v1.12.4 exposes **77 tools** and advertises the
+v1.12.5 exposes **82 tools** and advertises the
 application version in MCP initialization. It has no shell or private-studio tools.
-`reset_operation` (CLI `reset-operation [--purge-run] [--clear-log]`) returns a stopped, failed or cancelled operation to ready; a purge removes only a draft run with no finished output, assembly source or renderer work, and an active operation is never reset. The `h3_tag_normalizer` setting (off by default; `update_studio_settings`) binds each cast member's Picture tag to its Subject at local H3 render time.
+`reset_operation` (CLI `reset-operation [--purge-run] [--clear-log]`) returns a stopped, failed or cancelled operation to ready; a purge removes only a draft run with no finished output, assembly source or renderer work, and an active operation is never reset. The `h3_tag_normalizer` setting (off by default; `update_studio_settings`) binds each cast member's Picture tag to its Subject at local H3 render time. `writer_retry_429` (off by default) waits and retries writer HTTP 429 refusals, and 502/503/504 gateway errors from a local writer only, using `writer_retry_delays` (default `"60,120,240"` seconds, honoring `Retry-After`); a paid writer call is never resent. `inspect_studio(kind="status")` also reports `runtime` (`python_executable`, `package_path`, `install_mode`), `prompts_ready` and `prompts_ready_run`. Passing `prompts_only=true` stops after prompt writing and validation. Review the draft with `read_run_prompts`; `update_run_prompt` (`confirm=true`) checks a hand edit with the Mondo checks and Laya review as one operation and keeps it only if it passes; `rewrite_run_prompt` (`confirm=true`) writes one passage anew; API writers need `accept_writer_cost=true` for a rewrite, and for an edit while the semantic director critic is on. `preview_render_prompts` quotes the render, optionally of named passages (`segments=["seg000"]`) as a test that never assembles; `download_run_clip` saves a test clip; the quote is bound to the prompts and clips it priced and needs `start_production(..., consent=True)`. Music videos also take `strict_director_mode=true` (off by default: calm-direction planning cap, writer boundary rules, and blocking pacing, effect, negative-directive and moderation checks) and `semantic_director_critic=true` (off by default: one extra quoted writer call per passage). The hosted `wan_2_6` renderer uses WaveSpeed's Wan 2.6 (5 or 10 s passages, up to three references, 16:9 or 9:16) and keeps a receipt per accepted job.
 Queue tools (`read_queue`, `queue_production`, `start_queue`, `pause_queue`, `move_queue_ticket`, `preview_queue_ticket`, `resume_queue_ticket`, `remove_queue_ticket`, `clear_finished_queue_tickets`) run whole productions one at a time; only priced tickets need consent, and those are held if their approved plan changes.
 App calls permit only a localhost URL and bypass proxy environment variables.
 The separate API discovery tool makes a bounded GET to a provider's `/models`

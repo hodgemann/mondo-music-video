@@ -2,9 +2,67 @@
 
 The pinned `engine/writer.py` discards the completion's `usage`/`timings`, so this observes the HTTP response while the call runs.
 It never changes a request or a response."""
-import json, threading, urllib.request
+import email.utils
+import json
+import threading
+import time
+import urllib.error
+import urllib.request
 
 _LOCK = threading.Lock()
+WRITER_429_BACKOFF_SECONDS = (60, 120, 240)
+WRITER_RETRYABLE_STATUSES = frozenset({429, 502, 503, 504})
+RATE_LIMIT_STATUSES = frozenset({429})
+
+
+def retryable_statuses(settings) -> frozenset:
+    """Statuses an opted-in writer retry may resend. A 429 refuses the request before any work. A gateway error can
+    follow a completed, billed call, so it is resent only to a local writer: paid submissions are never retried."""
+    return WRITER_RETRYABLE_STATUSES if (settings or {}).get('writer_mode') == 'local' else RATE_LIMIT_STATUSES
+
+
+def parse_retry_delays(raw, default=WRITER_429_BACKOFF_SECONDS) -> tuple[float, ...]:
+    """Parse comma-separated backoff delays (seconds, clamped to [1, 600], max 6 attempts)."""
+    if raw is None:
+        return tuple(float(x) for x in default)
+    if isinstance(raw, str):
+        tokens = [part.strip() for part in raw.split(",") if part.strip()]
+    elif isinstance(raw, (list, tuple)):
+        tokens = list(raw)
+    else:
+        return tuple(float(x) for x in default)
+    delays: list[float] = []
+    for token in tokens[:6]:
+        try:
+            val = float(token)
+        except (TypeError, ValueError):
+            return tuple(float(x) for x in default)
+        if val <= 0:
+            return tuple(float(x) for x in default)
+        delays.append(max(1.0, min(600.0, val)))
+    return tuple(delays) if delays else tuple(float(x) for x in default)
+
+
+def parse_retry_after(header_value, fallback, maximum=300.0, now=None) -> float:
+    """Parse an HTTP Retry-After header (seconds or HTTP-date) with fallback and bounds."""
+    delay = float(fallback)
+    if header_value is not None:
+        raw = str(header_value).strip()
+        if raw:
+            try:
+                parsed = float(raw)
+                if parsed > 0:
+                    delay = parsed
+            except ValueError:
+                try:
+                    dt = email.utils.parsedate_to_datetime(raw)
+                    current = time.time() if now is None else float(now)
+                    delta = dt.timestamp() - current
+                    if delta > 0:
+                        delay = delta
+                except (TypeError, ValueError, OverflowError):
+                    pass
+    return max(1.0, min(float(maximum), delay))
 
 
 def launch_context(settings):
@@ -59,7 +117,16 @@ def observe(call, captured):
     """Run `call()` with urlopen tapped into `captured`; the original urlopen is always restored."""
     with _LOCK:
         original = urllib.request.urlopen
-        urllib.request.urlopen = lambda *a, **k: _Tap(original(*a, **k), captured)
+
+        def _tapped_urlopen(*a, **k):
+            try:
+                return _Tap(original(*a, **k), captured)
+            except urllib.error.HTTPError as exc:
+                captured['http_status'] = exc.code
+                captured['retry_after'] = exc.headers.get('Retry-After') if exc.headers else None
+                raise
+
+        urllib.request.urlopen = _tapped_urlopen
         try:
             return call()
         finally:

@@ -54,3 +54,7 @@ Startup updater logic in 1.1.3 is covered on Linux with disposable Git remotes,
 mock installation, Chromium and offline real pip/mock-wheel checks. Native
 Windows locking, package replacement and restart still need operator verification.
 Automatic installation is off by default on every platform.
+
+## Editable source vs. wheel installs (Windows & Linux)
+
+If you plan to inspect or modify repository Python files locally, install the package in editable mode inside your virtual environment (`python -m pip install -e .`). Non-editable installs copy `mmv` into `site-packages`, so source-tree edits will not take effect until reinstalled. Run `mondo-music-video doctor`, inspect `GET /api/status` (`runtime`), or check the `Active Python: ... | Package source: ... (editable-or-source | site-packages)` startup log line to confirm which source copy is active.

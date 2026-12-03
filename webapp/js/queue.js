@@ -94,7 +94,8 @@ export async function loadQueue() {
 
 export function syncQueueButton(request, quote) {
   const add = $("#add-to-queue");
-  if (add) add.hidden = !QUEUEABLE.includes(request.kind);
+  // A resume or a prompts-only draft render continues one saved run; only new productions go in the queue.
+  if (add) add.hidden = !QUEUEABLE.includes(request.kind) || Boolean(request.run_id);
 }
 
 export function initQueue() {

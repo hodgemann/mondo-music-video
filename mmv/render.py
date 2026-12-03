@@ -30,6 +30,9 @@ CATALOG = {
     "seedance_2_5": {"name": "Seedance 2.5 / WaveSpeed", "path": "bytedance/seedance-2.5/text-to-video",
                      "rates": {"480p": .18, "720p": .36, "1080p": .90, "4k": 1.80},
                      "resolutions": ["480p", "720p", "1080p", "4k"], "min_reference_images": 0},
+    "wan_2_6": {"name": "Wan 2.6 / WaveSpeed", "path": "alibaba/wan-2.6/reference-to-video",
+                "rates": {"720p": .10, "1080p": .15},
+                "resolutions": ["720p", "1080p"], "min_reference_images": 0},
 }
 BASE = "https://api.wavespeed.ai/api/v3"
 
@@ -65,6 +68,11 @@ def get_backend(name=None):
     if name == "comfy_sdk_h3":
         from .comfy_sdk import ComfySdkH3Backend
         backend = ComfySdkH3Backend()
+        backend.validate_capabilities()
+        return backend
+    if name == "wan_2_6":
+        from .wan_backend import WaveSpeedWanBackend
+        backend = WaveSpeedWanBackend()
         backend.validate_capabilities()
         return backend
     from .engine.backends import get_backend as original

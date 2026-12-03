@@ -237,6 +237,15 @@ prompt stage (writer, Mondo checks, Laya) for that one passage; keep it that way
 edit skip the checks, and require writer-cost acceptance for API writers. A written video-passage prompt draws fresh vocabulary for that passage (`takes.replan_segment_vocabulary`, owner-approved), kept paired with its prompt version. Reading prompts and takes writes nothing. GUI, CLI and MCP are in
 [docs/AGENT_SETUP.md](docs/AGENT_SETUP.md).
 
+## Prompts-only drafts and director checks
+
+`prompts_only` stops a video or ident after its prompts are written and checked. Draft edits and rewrites use the same
+worker prompt stage as passage takes, as one confirmed operation; never save a draft prompt without those checks. A
+draft render quote is bound to the prompts, passages and reused test clips it priced, and a named test render never
+assembles. Strict Director mode, its planning cap and its moderation checks, and the semantic director critic are
+opt-in for music videos; keep them off by default, count every critic call in the quote, and never resend a paid writer
+call (the writer retry resends 429 refusals, and gateway errors only for a local writer).
+
 ## Panel progress and actor editing
 
 Music Video panel Done/Needs/Reviewed cues describe form inputs only. They do not replace preview, quote validation or explicit start consent. `auto_collapse_panels` is a normal setting, on by default; drafts save card/fold open, reviewed and partial states. Agents can inspect and change the setting through the settings API, client, CLI and MCP. Local actor visual descriptions can be edited through those surfaces while idle; imported signed OAP actors keep their original package and require an updated package from their signer. The OPP guide is available in the GUI and through agent inspection.

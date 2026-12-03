@@ -152,6 +152,9 @@ export async function preview(form) {
   const request = { kind: form.dataset.kind, ...data, references: files.references };
   request.compact_prompts = Boolean(form.elements.compact_prompts?.checked);
   request.strict_prompt_checks = Boolean(form.elements.strict_prompt_checks?.checked);
+  if (form.elements.strict_director_mode) request.strict_director_mode = Boolean(form.elements.strict_director_mode.checked);
+  if (form.elements.semantic_director_critic) request.semantic_director_critic = Boolean(form.elements.semantic_director_critic.checked);
+  if (form.elements.prompts_only) request.prompts_only = Boolean(form.elements.prompts_only.checked);
   if (request.kind === "video") {
     if (!files.song) throw new Error("Upload your song first");
     request.song = files.song;
@@ -456,6 +459,9 @@ export async function applyStatus(status) {
   $("#progress").value = status.progress || 0;
   $("#cancel").hidden = !busy;
   $("#resume-production").hidden = !status.can_resume;
+  const reviewBtn = $("#review-prompts-btn");
+  state.promptsDraft = status.prompts_ready ? status.prompts_ready_run : null;
+  if (reviewBtn) reviewBtn.hidden = !status.prompts_ready;
   $("#retry-prompts").hidden = !status.can_retry_prompts;
   const stopped = ["failed", "cancelled", "interrupted"].includes(status.state);
   const resetBtn = $("#reset-operation");
@@ -699,7 +705,7 @@ export function initOperationControls() {
       notice("Loading resume preview…");
       const quote = await json("/api/resume/quote", { run_id: state.currentRun });
       if ($("#notice") && $("#notice").textContent === "Loading resume preview…") notice("");
-      showQuote({ kind: quote.kind }, quote);
+      showQuote({ kind: quote.kind, run_id: state.currentRun }, quote);
     } finally {
       if (btn) {
         btn.disabled = false;
@@ -708,6 +714,98 @@ export function initOperationControls() {
       }
     }
   });
+
+  const reviewBtn = $("#review-prompts-btn");
+  if (reviewBtn) {
+    reviewBtn.onclick = handle(async () => {
+      const runId = state.promptsDraft;
+      if (!runId) throw new Error("No prompts-only run selected");
+      const dialog = $("#prompts-review-dialog");
+      const list = $("#prompts-review-list");
+      const statusLine = $("#prompts-review-status");
+      const renderBtn = $("#prompts-review-render");
+      const closeBtn = $("#prompts-review-close");
+      const data = await (await api(`/api/runs/${encodeURIComponent(runId)}/prompts`)).json();
+      const renderedSet = new Set(data.rendered_segments || []);
+      statusLine.textContent = `${data.title || runId} · ${data.backend} · ${Object.keys(data.prompts || {}).length} passage(s)`;
+      const cards = Object.entries(data.prompts || {}).map(([segId, promptText]) => {
+        const card = text("article", "", "card");
+        const titleEl = text("strong", renderedSet.has(segId) ? `${segId} (rendered test clip ready)` : segId);
+        const area = document.createElement("textarea");
+        area.rows = 5;
+        area.value = promptText;
+        area.setAttribute("aria-label", `Prompt for ${segId}`);
+        const saveBtn = text("button", "Check & save edit", "secondary");
+        saveBtn.type = "button";
+        let testBtn = null;
+        // An edit runs through the same Mondo checks and Laya review as a written prompt; a failed edit never replaces it.
+        saveBtn.onclick = handle(async () => {
+          const paid = Boolean(data.edit_charge && data.edit_charge.api_writer);
+          const est = Number((data.edit_charge && data.edit_charge.estimate_usd) || 0).toFixed(2);
+          const ok = window.confirm(paid
+            ? `Check the edited ${segId} with the Mondo checks, Laya and the semantic director critic on your API writer (estimated ~$${est})? A passing edit clears any test clip for this passage.`
+            : `Check the edited ${segId} with the Mondo checks and Laya review? A passing edit clears any test clip for this passage.`);
+          if (!ok) return;
+          dialog.close();
+          await json(`/api/runs/${encodeURIComponent(runId)}/prompts/${encodeURIComponent(segId)}`,
+            { prompt: area.value, confirm: true, accept_writer_cost: paid }, "PUT");
+          notice(`Checking the edited prompt for ${segId}…`);
+        });
+        card.append(titleEl, area, saveBtn);
+        if (data.ready_to_render) {
+          testBtn = text("button", renderedSet.has(segId) ? "Re-quote test clip" : "Test render passage", "quiet");
+          testBtn.type = "button";
+          testBtn.onclick = handle(async () => {
+            dialog.close();
+            notice(`Calculating test-render preview for ${segId}…`);
+            const quote = await json(`/api/runs/${encodeURIComponent(runId)}/render/quote`, { segments: [segId] });
+            notice("");
+            showQuote({ kind: data.kind, run_id: runId }, quote);
+          });
+          const rewriteBtn = text("button", "Rewrite with AI", "quiet");
+          rewriteBtn.type = "button";
+          rewriteBtn.onclick = handle(async () => {
+            const apiWriter = Boolean(data.writer_charge && data.writer_charge.api_writer);
+            const est = Number((data.writer_charge && data.writer_charge.estimate_usd) || 0).toFixed(2);
+            const ok = window.confirm(apiWriter
+              ? `Regenerate ${segId} using your API writer (estimated ~$${est}) and clear any cached test clip for this passage?`
+              : `Regenerate ${segId} with the writer and clear any cached test clip for this passage?`);
+            if (!ok) return;
+            dialog.close();
+            await json(`/api/runs/${encodeURIComponent(runId)}/prompts/${encodeURIComponent(segId)}/rewrite`, {
+              confirm: true,
+              accept_writer_cost: apiWriter,
+            });
+            notice(`Rewriting passage ${segId} prompt…`);
+          });
+          card.append(testBtn, rewriteBtn);
+        }
+        if (renderedSet.has(segId)) {
+          const clip = document.createElement("video");
+          clip.src = `/api/runs/${encodeURIComponent(runId)}/renders/${encodeURIComponent(segId)}`;
+          clip.controls = true;
+          clip.preload = "metadata";
+          clip.style.cssText = "max-width:100%;border-radius:8px;margin-top:8px;display:block;";
+          clip.setAttribute("aria-label", `Rendered test clip for ${segId}`);
+          card.append(clip);
+        }
+        return card;
+      });
+      list.replaceChildren(...cards);
+      if (closeBtn) closeBtn.onclick = () => dialog.close();
+      if (renderBtn) {
+        renderBtn.hidden = !data.ready_to_render;
+        renderBtn.onclick = handle(async () => {
+          dialog.close();
+          notice("Calculating render preview for approved prompts…");
+          const quote = await json(`/api/runs/${encodeURIComponent(runId)}/render/quote`, {});
+          notice("");
+          showQuote({ kind: data.kind, run_id: runId }, quote);
+        });
+      }
+      dialog.showModal();
+    });
+  }
 
   $("#retry-prompts").onclick = handle(async () => {
     const btn = $("#retry-prompts");
