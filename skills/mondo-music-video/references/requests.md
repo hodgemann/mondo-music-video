@@ -40,6 +40,19 @@ returns both. Pass `render_seed` only to repeat an earlier video exactly or when
 the user gives one. A new variation seed changes the plan, so its prompts are
 written again; a new render seed alone keeps the same prompts.
 
+`vocabulary_profile` selects a saved preset. Set `custom_vocabulary` per category,
+for example `{"lighting":{"mode":"replace","add":["soft window light"],"exclude":[]}}`.
+Send one `replace` override for each filled category to match the GUI bulk action.
+The nine keys are `settings`, `subject_types`, `mechanisms`, `lighting`,
+`tonal_registers`, `costume`, `footage_anchors`, `practical_effects` and `shot_scales`.
+Musical energy drives camera moves, rigging is separate, and the writer develops
+its own prose. Enabled Thematic Worlds, acts and departures can replace shot terms.
+With `strict_director_mode: true`, the same term checks used by the writer screen
+the planning and rewrite pools, including World substitutions. Explicit request
+and preset additions can authorize otherwise unrequested effects. Calm direction
+also caps planning energy. Inspect the quote and use `prompts_only` to review the
+written passages. A test render of a saved strict draft uses the original plan.
+
 Use actual returned upload/actor/style/output IDs. Actors and additional image
 references share a maximum of nine images. WaveSpeed H3 requires at least one
 image. To remove an image before preview, omit its uploaded ID from the next

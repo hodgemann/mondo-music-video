@@ -20,9 +20,10 @@ Source: a collaborator's real-world production test (a 31-passage calm video; Wi
   - [x] Cache rendered test clips in `renders.json` so approving the full production quotes `$0` for already-rendered clips and reuses them without re-rendering (and automatically invalidate a passage's cached test clip when its prompt is edited or regenerated).
 
 ### 3. Clarify & Enforce "Use only my custom entries" (`mode: "replace"`)
-- **Problem:** In `mmv/pipeline.py` (`apply_vocabulary_overrides`), `"replace"` only replaces the 6 `VOCAB_TABLES` (`settings`, `lighting`, `mechanisms`, `costumes`, `tonal_registers`, `subject_types`). It does **not** prevent the writer LLM from inventing unrequested props, effects (*confetti, soot, cobwebs*), chaotic montages, or fast camera shakes, nor does it override style cards or shot-density rules.
+- **Scope.** `"replace"` applies to one of nine editable `VOCAB_TABLES` at a time (`settings`, `subject_types`, `mechanisms`, `lighting`, `tonal_registers`, `costume`, `footage_anchors`, `practical_effects`, `shot_scales`). Camera moves follow musical energy and rigging is separate. The writer can add prose, and enabled Thematic Worlds, narrative acts and departures can replace sampled shot terms.
 - **To-Do:**
   - [x] Clarify in `webapp/index.html` and documentation that `"replace"` constrains the sampled vocabulary tables, and add an opt-in **Strict Director Mode** toggle (`strict_director_mode`).
+  - [x] In 1.12.6, name the per-tab behavior, offer a bulk action for filled categories, and screen strict-mode planning and rewrites with the writer's term checks. See [issue #1](https://github.com/hodgemann/mondo-music-video/issues/1).
   - [x] In **Strict Director Mode** (opt-in, leaving `mmv/protected_scheme.py` pins untouched), pass explicit boundary constraints (`director_constraints`) in writer job metadata so custom vocabulary, storyboard panels, and user direction act as hard boundaries.
   - [x] Add a deterministic post-write lexical check (`mmv/director_guard.py`) flagging unrequested high-energy/chaotic terms (e.g., `camera shake`, `whip pan`, `confetti`, `soot`, `cobweb`, `flash powder`, `medical archive footage`) when slow/calm or strict director mode is active.
 

@@ -137,13 +137,16 @@ def world_custom_vocabulary(store: Storage, world_id: str | None) -> dict[str, d
 
 
 def replan_segment_vocabulary(store: Storage, request: dict, segments: list, index: int, seed: int | None = None,
-                              world_id: str | None = None, direction_note: str | None = None) -> int:
+                              world_id: str | None = None, direction_note: str | None = None,
+                              *, storyboard_ctx: dict | None = None) -> int:
     """Draw new vocabulary for segments[index] from the production's pool, with optional World and note steering.
 
-    Timing, cuts, cast and rigging are kept. Other passages are read, never changed. A pool with no other term, or a
-    world's own terms, can bring a term back: new terms are likely, not guaranteed. Returns the seed used."""
+    Timing, cuts, cast and rigging are kept. Strict Director updates camera moves that fail its pacing checks.
+    Other passages are read only. A pool with no other term, or a world's own terms, can bring a term back.
+    Returns the seed used."""
+    from . import director_guard
     from .engine.plan import CHAOTIC, FRAGMENTATION, STANDARD, THEMATIC, VocabSampler
-    from .pipeline import load_vocabulary
+    from .pipeline import load_vocabulary, strict_preset_terms
     from .vocab_select import (
         apply_energy_scaled_vocabulary,
         contextual_vocabulary,
@@ -156,6 +159,12 @@ def replan_segment_vocabulary(store: Storage, request: dict, segments: list, ind
     used = _used_segment_vocab(seg)
     custom = dict(request.get("custom_vocabulary") or {})
     world_custom = world_custom_vocabulary(store, world_id)
+    if request.get('strict_director_mode') and 'strict_preset_terms' not in request:
+        request = {**request, 'strict_preset_terms': strict_preset_terms(store, request)}
+    term_allowed = director_guard.strict_term_filter(request, storyboard_ctx)
+    if term_allowed is not None:
+        compatible = {table: list(filter(term_allowed, spec['add'])) for table, spec in world_custom.items()}
+        world_custom = {table: {**world_custom[table], 'add': terms} for table, terms in compatible.items() if terms}
     if world_custom:
         custom = {**custom, **world_custom}
 
@@ -164,6 +173,8 @@ def replan_segment_vocabulary(store: Storage, request: dict, segments: list, ind
         store=store,
         custom=custom or None,
     )
+    if term_allowed is not None:
+        vocab = director_guard.strict_vocabulary(vocab, request, storyboard_ctx)
     contextual = request.get("vocab_selection") == "contextual" or bool(direction_note)
     if contextual:
         vocab = contextual_vocabulary(
@@ -176,7 +187,6 @@ def replan_segment_vocabulary(store: Storage, request: dict, segments: list, ind
                 [t for spec in custom.values() for t in spec.get("add", [])],
             ),
         )
-
     sampler = VocabSampler(vocab, actual_seed, {table: list(terms) for table, terms in used.items()})
     pick = sampler.pick
     anchor = pick("mechanisms") if getattr(seg, "montage_type", STANDARD) == THEMATIC else None
@@ -227,6 +237,7 @@ def replan_segment_vocabulary(store: Storage, request: dict, segments: list, ind
                     active[0],
                     seed=actual_seed,
                     slider_percent=min(100.0, max(0.0, float(worlds.get("slider", 50)))),
+                    term_allowed=term_allowed,
                 )
             )
     if request.get("world_departures"):
@@ -236,20 +247,31 @@ def replan_segment_vocabulary(store: Storage, request: dict, segments: list, ind
                 request["world_departures"],
                 actual_seed,
                 request.get("world_contrast_strength", 50),
+                term_allowed=term_allowed,
             )
         )
+
+    if term_allowed is not None:
+        calm = director_guard.is_calm_direction(request, storyboard_ctx)
+        for shot in seg.shots:
+            if not term_allowed(shot.camera):
+                energy = min(shot.energy, 0.35) if calm else shot.energy
+                shot.camera = sampler.camera_for(energy)
 
     return actual_seed
 
 
-def passage_vocabulary(segment: dict) -> dict:
+def passage_vocabulary(segment: dict, *, include_camera=False) -> dict:
     """The vocabulary a prompt version was written from. Pure."""
-    return {
+    vocabulary = {
         "thematic_anchor": segment.get("thematic_anchor"),
         "footage_anchor": segment.get("footage_anchor"),
         "practical_effects": segment.get("practical_effects"),
         "shots": [shot.get("vocab") for shot in segment.get("shots") or []],
     }
+    if include_camera:
+        vocabulary['camera'] = [shot['camera'] for shot in segment.get('shots') or []]
+    return vocabulary
 
 
 def _with_passage_vocabulary(segments: list, segment_id: str, vocabulary: dict) -> list:
@@ -257,6 +279,8 @@ def _with_passage_vocabulary(segments: list, segment_id: str, vocabulary: dict) 
     def updated(segment):
         fields = {key: vocabulary[key] for key in ("thematic_anchor", "footage_anchor", "practical_effects")}
         shots = [{**shot, "vocab": vocab} for shot, vocab in zip(segment["shots"], vocabulary["shots"])]
+        for shot, camera in zip(shots, vocabulary.get('camera', ())):
+            shot['camera'] = camera
         return {**segment, **fields, "shots": shots}
     return [updated(s) if f"seg{s['index']:03d}" == segment_id else s for s in segments]
 
@@ -304,7 +328,8 @@ def save_passage_vocabulary(directory: Path, segment_id: str, vocabulary: dict) 
 def _current_vocabulary(directory: Path, segment_id: str) -> dict | None:
     plan = read_json(directory / "plan.json", {}) or read_json(directory / "prepared.json", {}).get("plan") or {}
     segments = plan.get("segments") or []
-    return next((passage_vocabulary(s) for s in segments if f"seg{s['index']:03d}" == segment_id), None)
+    strict = bool(read_json(directory / 'request.json', {}).get('strict_director_mode'))
+    return next((passage_vocabulary(s, include_camera=strict) for s in segments if f"seg{s['index']:03d}" == segment_id), None)
 
 
 def begin_prompt_rewrite(directory: Path, segment_id: str) -> str:
@@ -315,8 +340,13 @@ def begin_prompt_rewrite(directory: Path, segment_id: str) -> str:
     data, _ = _prompt_takes_view(directory, plan, prompts)
     # Versions from before vocabulary was saved with them were all written from the plan as it still stands.
     vocabulary = _current_vocabulary(directory, segment_id)
+    camera = (vocabulary or {}).get('camera')
     for take in (data["segments"].get(segment_id) or {}).get("takes") or []:
         take.setdefault("vocabulary", vocabulary)
+        if camera is not None:
+            # Older prompt versions all shared the same camera moves before the first strict rewrite can change them.
+            saved = take.get('vocabulary') or vocabulary
+            take['vocabulary'] = {**saved, 'camera': saved.get('camera', camera)}
     write_json(directory / PROMPT_TAKES_FILE, data)
     take_id, _ = _next_prompt_id(data["segments"].get(segment_id) or {})
     archive = directory / "prompt_takes" / segment_id / f"before-{take_id}"

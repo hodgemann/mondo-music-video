@@ -792,7 +792,7 @@ class BrowserTests(LiveAppFixture, unittest.TestCase):
             done = threading.Event()
             try:
                 page.goto(self.url)
-                expect(page.locator('#version')).to_have_text('1.12.5')
+                expect(page.locator('#version')).to_have_text('1.12.6')
                 page.evaluate("""async () => {
                   const m = await import('/js/production.js');
                   m.renderServices({vision_quality: {activity: 'offline', available: false, has_launch: true,
@@ -871,6 +871,51 @@ class BrowserTests(LiveAppFixture, unittest.TestCase):
                 page.locator('.nav[data-panel=video]').click()
                 page.locator('.nav[data-panel=vocab]').click()
                 expect(textarea).to_have_value('')
+                self.assertEqual(errors, [])
+            finally:
+                browser.close()
+
+    def test_firefox_vocabulary_bulk_replace_keeps_empty_categories_on_built_ins(self):
+        from playwright.sync_api import sync_playwright, expect
+        with sync_playwright() as p:
+            executable = Path(p.firefox.executable_path)
+            if not executable.is_file():
+                cached = sorted(executable.parents[2].glob('firefox-*/firefox/firefox'))
+                if not cached:
+                    self.skipTest('Optional cached Firefox required')
+                executable = cached[-1]
+            browser = p.firefox.launch(headless=True, executable_path=str(executable))
+            try:
+                page = browser.new_page(no_viewport=True)
+                errors = []
+                page.on('pageerror', lambda error: errors.append(str(error)))
+                page.goto(self.url)
+                page.wait_for_function('() => document.querySelector("#vocab-replace-filled-btn").onclick !== null')
+                page.locator('.nav[data-panel=vocab]').click()
+                summary = page.locator('#vocab-builtin-summary')
+                expect(summary).to_contain_text('Settings')
+                expect(summary).to_contain_text('Practical effects')
+                def tab(category):
+                    return page.locator(f'.vocab-tab-btn[data-category={category}]')
+                mode = page.locator('#vocab-category-mode')
+                textarea = page.locator('#vocab-custom-textarea')
+                textarea.fill('Quiet hillside')
+                tab('practical_effects').click()
+                textarea.fill('Practical mist effects')
+                page.locator('#vocab-replace-filled-btn').click()
+                expect(mode).to_have_value('replace')
+                expect(summary).not_to_contain_text('Practical effects')
+                expect(summary).not_to_contain_text('Settings')
+                expect(summary).to_contain_text('Shot scales')
+                tab('settings').click()
+                expect(mode).to_have_value('replace')
+                tab('lighting').click()
+                expect(mode).to_have_value('append')
+                page.locator('#vocab-apply-btn').click()
+                page.locator('.nav[data-panel=vocab]').click()
+                expect(summary).not_to_contain_text('Settings')
+                tab('settings').click()
+                expect(textarea).to_have_value('Quiet hillside')
                 self.assertEqual(errors, [])
             finally:
                 browser.close()
@@ -1694,7 +1739,7 @@ class BrowserTests(LiveAppFixture, unittest.TestCase):
             page.on('pageerror', lambda err: errors.append(str(err)))
             try:
                 page.goto(self.url)
-                expect(page.locator('#version')).to_have_text('1.12.5')
+                expect(page.locator('#version')).to_have_text('1.12.6')
                 page.wait_for_function('() => document.querySelector("#video-form .song-input").onchange !== null')
                 page.locator('#video-form select[name=backend]').select_option('comfy_sdk_h3')
                 page.locator('#video-form .song-input').set_input_files(str(self.song))

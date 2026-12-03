@@ -73,6 +73,35 @@ export const cleanDraft = (draft = {}) =>
     )
   );
 
+export const replaceFilledCategories = (draft, categories) => {
+  const next = cloneDraft(draft);
+  for (const category of categories) {
+    const override = next[category];
+    if (!override) continue;
+    const excluded = new Set(override.exclude);
+    if (override.add.some((term) => !excluded.has(term))) {
+      override.mode = "replace";
+    } else if (override.mode === "replace") {
+      // Restore the profile pool when a previously replaced category has lost its last custom entry.
+      delete next[category];
+    }
+  }
+  return next;
+};
+
+export const builtInCategories = (catalog, profile, draft) => {
+  const preset = (catalog.vocabularies || []).find((item) => item.id === profile);
+  const profileExclusions = catalog.profiles?.[preset?.base_profile || profile]?.exclude || {};
+  return catalog.categories.filter((category) => {
+    const presetTable = preset?.tables?.[category];
+    const draftTable = draft[category];
+    if (presetTable?.mode === "replace" || draftTable?.mode === "replace") return false;
+    const excluded = new Set([...(profileExclusions[category] || []), ...(presetTable?.exclude || []),
+      ...(draftTable?.exclude || [])]);
+    return catalog.base[category].some((term) => !excluded.has(term));
+  });
+};
+
 export const computePseudoRandomDraft = (catalog, rawKey, fallbackCount = 5, existingDraft = {}) => {
   const parsed = parseRandomKey(rawKey, fallbackCount);
   if (!parsed || !catalog?.base) return null;

@@ -1,5 +1,15 @@
 # Releases
 
+## 1.12.6 — Strict Director planning and vocabulary controls
+
+Reported in [#1](https://github.com/hodgemann/mondo-music-video/issues/1) by visionvault213. The prompts-only and Strict Director workflows build on [hellonearthis](https://github.com/hellonearthis)'s 1.12.5 contributions.
+
+- Strict Director mode screens planner pools, World and act substitutions, and passage rewrites with the writer's term checks. It honors explicit custom and preset effects, recognizes more calm directions and fast camera phrases, and instructs the writer to treat the worked example as illustrative. A required pool with no compatible entries keeps its original entries and logs the fallback.
+- The Visual Vocabulary editor shows which categories still use built-ins and can switch every filled category to replace mode in one action. The same per-category overrides work through the client, CLI and MCP. The Laya tooltip describes the checks it performs.
+- Saved strict drafts keep their plans for resume and test renders. The protected writer template and default seeded planning are preserved.
+
+Meaning-based storyboard alignment and hosted passage rerolls remain follow-ups. Live writer and renderer behavior awaits an operator-run prompts-only check and test render.
+
 ## 1.12.5 — Review prompts before rendering, test renders, director checks, Wan 2.6
 
 Credit: [hellonearthis](https://github.com/hellonearthis) for fork revisions `654ac26`, `b65ec36` and `1384edd` (fork versions 1.12.10–1.12.16), reviewed at exact head `1384edd` with a read-only Codex review.

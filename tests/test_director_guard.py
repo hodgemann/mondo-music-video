@@ -4,9 +4,12 @@ from mmv.director_guard import (
     build_semantic_critic_messages,
     calm_score_for_planning,
     director_job_constraints,
+    is_calm_direction,
     parse_semantic_critic_response,
     prompt_guard_problems,
     semantic_critic_verdict,
+    strict_term_filter,
+    strict_vocabulary,
 )
 from mmv.engine.analyze import ScoreMap, Section
 from mmv.engine.backends import get_backend
@@ -16,6 +19,46 @@ from webapp.mondo_web import ProductionRequest, request_dict
 
 
 class DirectorGuardTests(unittest.TestCase):
+    def test_new_calm_words_and_camera_phrases(self):
+        for word in ('soft', 'softly', 'hushed', 'hush', 'sleepy', 'drowsy', 'slumber', 'nap', 'unhurried',
+                     'meditative', 'lull', 'lulling', 'cradle', 'restful', 'relaxing', 'still', 'placid'):
+            with self.subTest(word=word):
+                self.assertTrue(is_calm_direction({'direction': word}))
+        self.assertFalse(is_calm_direction({'direction': 'Dreamy ambient footage'}))
+        request = {'strict_director_mode': True, 'direction': 'A hushed walk'}
+        self.assertTrue(prompt_guard_problems('The camera whips right with large amplitude at fast speed', request))
+        self.assertTrue(prompt_guard_problems('The camera shakes slightly', request))
+        self.assertTrue(prompt_guard_problems('The camera tracks the subject at fast speed', request))
+        self.assertEqual(prompt_guard_problems('The dog shakes slightly and runs at fast speed', request), [])
+
+    def test_explicit_custom_terms_filter_and_worked_example(self):
+        request = {'strict_director_mode': True, 'direction': 'A hillside', 'custom_vocabulary': {
+            'practical_effects': {'add': ['confetti', 'still fog', 'soot'], 'exclude': ['soot']},
+        }}
+        original = load_vocabulary()
+        self.assertIs(strict_vocabulary(original, {}), original)
+        self.assertIsNone(strict_term_filter({}))
+        filtered = strict_vocabulary(original, request)
+        self.assertIn('Practical confetti effects', filtered['practical_effects'])
+        self.assertEqual(prompt_guard_problems('Practical confetti effects', request), [])
+        self.assertNotIn('Practical soot effects', filtered['practical_effects'])
+        self.assertFalse(is_calm_direction(request))
+        for term in ('wet-flesh', 'convent laundry', 'forensic case footage', 'medical instructional footage'):
+            self.assertTrue(prompt_guard_problems(term, request))
+        self.assertTrue(any('illustrative only' in rule for rule in director_job_constraints(request)['rules']))
+
+    def test_empty_filtered_pool_uses_original_and_plans(self):
+        request = {'strict_director_mode': True, 'direction': 'A hillside'}
+        vocab = {**load_vocabulary(), 'footage_anchors': ['Medical instructional footage']}
+        with self.assertLogs('mmv.director_guard', 'WARNING') as logged:
+            filtered = strict_vocabulary(vocab, request)
+        self.assertEqual(len(logged.output), 1)
+        self.assertIn('footage_anchors', logged.output[0])
+        self.assertEqual(filtered['footage_anchors'], vocab['footage_anchors'])
+        score = ScoreMap('song.wav', 144, 22050, 0, 4, sections=[Section(0, 144, 0, .2, 'low')])
+        output = plan(score, width=1024, height=576, vocab=filtered, seed=1, backend=get_backend('local_h3'))
+        self.assertEqual(output.segments[0].footage_anchor, 'Medical instructional footage')
+
     def test_director_job_constraints_opt_in(self):
         self.assertIsNone(director_job_constraints({"direction": "Calm bedtime lullaby", "strict_director_mode": False}))
         constraints = director_job_constraints(

@@ -14,6 +14,17 @@ Instead of asking the LLM to "be creative and avoid repetition," Mondo's determi
 
 ## 2. Structure of `vocab.json` (The 11 Tables)
 
+Replace mode applies to the active category. You can edit nine categories:
+`settings`, `subject_types`, `mechanisms`, `lighting`, `tonal_registers`, `costume`,
+`footage_anchors`, `practical_effects` and `shot_scales`. The editor can switch
+every filled category to replace mode and lists where built-in terms are still
+active. Musical energy drives camera motion. The planner handles rigging
+separately, and the writer develops its own prose from the supplied terms.
+Enabled Thematic Worlds, narrative acts and World departures can replace terms
+after the base plan. Opt-in Strict Director mode screens these pools and checks
+the written prompt. It caps planning energy when the direction calls for calm
+pacing, and honors explicit vocabulary additions for otherwise unrequested effects.
+
 [`mmv/engine/config/vocab.json`](../mmv/engine/config/vocab.json) contains **11 keys** divided into two categories: **Energy-Mapped Camera/Framing Pools** (2 keys) and **Seeded Rotation Pools** (9 keys).
 
 ### A. Energy-Mapped Camera & Framing Pools
@@ -101,12 +112,10 @@ Here are the three levels of control we can add (individually or together):
 
 ### Option A: Per-Run / Per-Project Custom Overrides in the Production Form
 Allow the user to constrain or override specific tables for a single video right in the **Music Video** form (under an expandable **Visual Vocabulary & World Pools** drawer):
-- **Mode per category (`settings`, `lighting`, `mechanisms`, `costume`, `tonal_registers`, `footage_anchors`, `practical_effects`)**:
+- **Mode per category** (the nine editable categories in §2):
   1. **Use Default Pool (with optional exclusions)**: Use the 269 built-in settings, optionally unchecking items or tags.
   2. **Add to Default Pool (`append`)**: Mix user-supplied entries into the built-in pool.
-  3. **Use Only My Entries (`replace` / `lock`)**: Replace a pool with 1 or more user-specified items!
-     - *Example*: If a user wants the entire video set only in `"abandoned brutalist concrete cathedral"` and `"submerged server room"`, they type those two lines under **Custom Settings (Only Use These)**, and `VocabSampler` will strictly alternate between only those two locations across the entire video.
-     - *Example*: Locking `footage_anchors` to `"16mm Kodak Vision3 500T film"` so the planner never randomly hands the writer `"VHS tape transfer"` or `"security camera footage"` on segment 3.
+  3. **Use only my entries in this category (`replace`)**: Replace the active pool with one or more custom entries. For example, add two locations under Settings to limit the base plan to those locations, or set Footage anchors to `16mm Kodak Vision3 500T film` to give each passage that film-stock cue.
 
 ### Option B: Saved Reusable "Vocabulary Packs / World Palettes" (`data/vocabularies/*.json`)
 Just like **Styles** (`data/styles/*.json`) and **Actors** (`data/actors/`), users can save named **Vocabulary Presets** in their private `MMV_HOME/vocabularies/` folder:

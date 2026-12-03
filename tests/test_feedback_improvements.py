@@ -704,6 +704,9 @@ class PromptsOnlyWorkflowTests(unittest.TestCase):
             self.assertEqual(len(critic_calls_on), 2)
 
     def test_strict_director_calm_planning_pipeline_avoids_chaotic_montage(self):
+        from mmv.director_guard import prompt_guard_problems
+        from mmv.world_vectors import BUILTIN_THEMATIC_WORLDS
+
         f = self.f
         song_path = f.home / "spiky_lullaby.wav"
         subprocess.run(["ffmpeg", "-nostdin", "-y", "-v", "error", "-f", "lavfi", "-i",
@@ -733,18 +736,109 @@ class PromptsOnlyWorkflowTests(unittest.TestCase):
         }).json()
         self.assertTrue(any(seg["montage_type"] == "type2_chaotic_multi_scene" for seg in q_default["segments"]))
 
-        # With strict_director_mode + calm direction, pipeline caps montage types away from chaotic
-        q_strict = f.client.post("/api/quote", json={
+        request = {
             "kind": "video",
             "title": "Lullaby Strict",
-            "direction": "Calm gentle children's bedtime lullaby",
+            "direction": "A hushed, drowsy scene",
             "song": uploaded,
             "references": [ref],
             "prompts_only": True,
             "strict_director_mode": True,
-        }).json()
-        self.assertTrue(q_strict["segments"])
-        self.assertFalse(any(seg["montage_type"] == "type2_chaotic_multi_scene" for seg in q_strict["segments"]))
+        }
+        world = next(iter(BUILTIN_THEMATIC_WORLDS))
+        f.client.post('/api/worlds', json={'id': 'main-world', 'name': 'Fixture World'}).raise_for_status()
+        f.client.post('/api/worlds', json={'id': 'contrast-world', 'name': 'Contrast World',
+            'pools': {'lighting': {'include': ['Harsh soot flare', 'Golden fixture light']}}}).raise_for_status()
+        request.update(world_id='main-world', world_contrast={'opposite': 'contrast-world'}, world_contrast_strength=100)
+        for mode in ('off', 'guided', 'strict'):
+            for seed in range(12):
+                with self.subTest(mode=mode, seed=seed):
+                    response = f.client.post('/api/quote', json={**request, 'seed': seed,
+                        'vocab_selection': 'contextual' if mode != 'off' else 'legacy',
+                        'thematic_worlds': {'mode': mode, 'activeWorlds': [world], 'slider': 100},
+                        'narrative_acts': [{'act': 1, 'tables': {'lighting': {'mode': 'replace', 'add': ['ceiling fan strobe']}}}],
+                    })
+                    response.raise_for_status()
+                    segments = response.json()['segments']
+                    self.assertTrue(segments)
+                    for seg in segments:
+                        self.assertNotEqual(seg['montage_type'], 'type2_chaotic_multi_scene')
+                        terms = [seg['footage_anchor'], seg['practical_effects']]
+                        for shot in seg['shots']:
+                            terms.extend((shot['camera'], *shot['vocab'].values()))
+                        self.assertEqual([term for term in terms if prompt_guard_problems(term, request)], [])
+
+        # A calm plan cannot reach the departure threshold. An energetic fixture exercises an actual substitution.
+        used_departure = False
+        for seed in range(4):
+            response = f.client.post('/api/quote', json={**request, 'direction': 'A lively performance', 'seed': seed})
+            response.raise_for_status()
+            for seg in response.json()['segments']:
+                for shot in seg['shots']:
+                    light = shot['vocab']['lighting']
+                    self.assertNotIn('soot', light)
+                    used_departure |= light == 'Golden fixture light'
+        self.assertTrue(used_departure)
+
+    def test_strict_saved_draft_replays_plan_and_preset_permissions(self):
+        from mmv import passage_plans, pipeline
+        from mmv.director_guard import prompt_guard_problems
+        from mmv.engine.plan import Segment, Shot
+        from mmv.takes import (PROMPT_TAKES_FILE, begin_prompt_rewrite, passage_vocabulary, record_prompt_take,
+                               replan_segment_vocabulary, save_passage_vocabulary, select_prompt_take)
+        from webapp.mondo_web import ProductionRequest, request_dict
+        from dataclasses import asdict
+
+        f = self.f
+        song = f.client.post('/api/upload/song', files={'file': ('song.wav', f.song, 'audio/wav')}).json()['file']
+        ref = f.client.post('/api/upload/reference', files={'file': ('ref.png', fixtures.picture(), 'image/png')}).json()['file']
+        board = {'enabled': True, 'images': [ref], 'panels': [{'image': ref, 'direction': 'Turn toward the window.'}]}
+        preset = f.home / 'vocabularies' / 'soft-effects.json'
+        write_json(preset, {'tables': {'practical_effects': {'mode': 'replace', 'add': ['Practical confetti effects']}}})
+        request = request_dict(ProductionRequest(song=song, references=[ref], storyboard=board, render_seed=12,
+            direction='Hushed moonlight', vocabulary_profile='soft-effects', strict_director_mode=True, prompts_only=True))
+        prepared = pipeline.prepare(f.store, request)
+        self.assertEqual(prepared['strict_preset_terms'], ['Practical confetti effects'])
+        strict_request = {**request, 'strict_preset_terms': prepared['strict_preset_terms']}
+        self.assertEqual(prompt_guard_problems('Practical confetti effects', strict_request), [])
+
+        # A legacy strict draft can keep a camera move that the new guard would filter from a fresh plan.
+        prepared['plan']['segments'][0]['shots'][0]['camera'] = 'The camera shakes strongly'
+        prepared['segments'] = prepared['plan']['segments']
+        prepared[passage_plans.KEY] = passage_plans.binding(prepared)
+        preset.unlink()
+        replay = pipeline.prepare(f.store, request, saved_prepared=prepared)
+        self.assertEqual(replay['plan'], prepared['plan'])
+        self.assertEqual(replay['strict_preset_terms'], prepared['strict_preset_terms'])
+        self.assertTrue(passage_plans.verify(replay))
+
+        old = prepared['segments'][0]
+        segment = Segment(**{**old, 'shots': [Shot(**shot) for shot in old['shots']]})
+        new_request = {**request, 'vocabulary_profile': 'full'}
+        for seed in range(12):
+            replan_segment_vocabulary(f.store, new_request, [segment], 0, seed=seed)
+            terms = [segment.footage_anchor, segment.practical_effects,
+                     *(term for shot in segment.shots for term in (shot.camera, *shot.vocab.values()))]
+            self.assertEqual([term for term in terms if prompt_guard_problems(term, new_request)], [])
+        run = f.home / 'runs' / 'fixture-run'
+        write_json(run / 'prepared.json', {**prepared, 'references': list(map(str, prepared['references']))})
+        write_json(run / 'request.json', request)
+        write_json(run / 'output.json', {'kind': 'video'})
+        write_json(run / 'prompts.json', {'seg000': 'Original prompt'})
+        write_json(run / PROMPT_TAKES_FILE, {'segments': {'seg000': {'active_take': 'prompt1', 'takes': [
+            {'id': 'prompt1', 'prompt': 'Original prompt', 'validated': True, 'vocabulary': passage_vocabulary(old)},
+        ]}}})
+        begin_prompt_rewrite(run, 'seg000')
+        save_passage_vocabulary(run, 'seg000', passage_vocabulary(asdict(segment), include_camera=True))
+        saved = read_json(run / 'prepared.json')
+        self.assertEqual(saved['segments'][0]['shots'][0]['camera'], segment.shots[0].camera)
+        self.assertEqual(saved['plan']['segments'][0]['shots'][0]['camera'], segment.shots[0].camera)
+        write_json(run / 'prompts.json', {'seg000': 'New prompt'})
+        record_prompt_take(run, 'seg000', 'New prompt', 'rewritten')
+        select_prompt_take(f.store, 'fixture-run', 'seg000', 'prompt1')
+        self.assertEqual(read_json(run / 'plan.json')['segments'][0]['shots'][0]['camera'], 'The camera shakes strongly')
+        select_prompt_take(f.store, 'fixture-run', 'seg000', 'prompt2')
+        self.assertEqual(read_json(run / 'plan.json')['segments'][0]['shots'][0]['camera'], segment.shots[0].camera)
 
 
 if __name__ == "__main__":

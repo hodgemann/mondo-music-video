@@ -238,7 +238,7 @@ def run(home, directory, *, resume=False, rewrite=None):
     from . import quality
     from .engine.writer import call_llm
     from .render import get_backend
-    from .pipeline import ENGINE, render_seed
+    from .pipeline import ENGINE, render_seed, strict_preset_terms
     from .render import request_json
     def progress(message, value):
         print(message, flush=True)
@@ -438,6 +438,14 @@ def run(home, directory, *, resume=False, rewrite=None):
             cleared_info = read_json(store.home / 'cache_cleared.json', {})
             cleared_at = float(cleared_info.get('cleared_at', 0))
             reuse_prompts = request.get('reuse_prompts', True) and not rewrite
+            strict_request = request
+            if request.get('strict_director_mode'):
+                preset_terms = prepared.get('strict_preset_terms')
+                if preset_terms is None:
+                    preset_terms = strict_preset_terms(store, request)
+                strict_request = {**request, 'strict_preset_terms': preset_terms}
+                if rewrite and candidate is None and rewrite.get('direction'):
+                    strict_request['direction'] = '\n'.join((request.get('direction', ''), rewrite['direction']))
             for index, seg in enumerate(plan.segments):
                 if rewrite and seg.segment_id != rewrite['segment']:
                     continue
@@ -459,17 +467,19 @@ def run(home, directory, *, resume=False, rewrite=None):
                 if singing:
                     from . import lipsync
                     cast_entries = lipsync.with_singer_lines(cast_entries, sing['actor_id'], sing['lines'])
+                storyboard_ctx = storyboard.writer_context(prepared.get('storyboard'), seg.segment_id)
                 if rewrite and candidate is None:
                     from . import takes
                     seed_val = rewrite.get('seed')
                     takes.replan_segment_vocabulary(
                         store,
-                        request,
+                        strict_request,
                         plan.segments,
                         index,
                         seed=seed_val,
                         world_id=rewrite.get('world_id'),
                         direction_note=rewrite.get('direction'),
+                        storyboard_ctx=storyboard_ctx,
                     )
                 job = build_writer_request(plan, seg, tags, cast_entries, silent_mouths=seg_silent)
                 if singing:
@@ -479,9 +489,9 @@ def run(home, directory, *, resume=False, rewrite=None):
                     job['dance'] = dance.job(dpass, dance_plan)
                 if performing:
                     job['instrument_performance'] = instruments.job(ipass, instrument_plan, tags)
-                if prepared.get('storyboard'):
-                    job['storyboard'] = storyboard.writer_context(prepared['storyboard'], seg.segment_id)
-                if constraints := director_guard.director_job_constraints(request, job.get('storyboard')):
+                if storyboard_ctx:
+                    job['storyboard'] = storyboard_ctx
+                if constraints := director_guard.director_job_constraints(strict_request, storyboard_ctx):
                     job['director_constraints'] = constraints
                 if request['conceptual_theme']: job['conceptual_theme'] = request['conceptual_theme']
                 if rewrite and candidate is None and rewrite.get('direction'):
@@ -512,8 +522,8 @@ def run(home, directory, *, resume=False, rewrite=None):
                 if request.get('strict_prompt_checks'):
                     dance_version += '-strict'
                 if request.get('strict_director_mode'):
-                    dance_version += '-strict-director'
-                    cache_validators.append(lambda prompt: director_guard.prompt_guard_problems(prompt, request, storyboard_ctx=job.get('storyboard')))
+                    dance_version += '-strict-director-v2'
+                    cache_validators.append(lambda prompt: director_guard.prompt_guard_problems(prompt, strict_request, storyboard_ctx=storyboard_ctx))
                 if request.get('semantic_director_critic'):
                     dance_version += '-semantic-critic'
                 if prompt_limit:
@@ -548,7 +558,7 @@ def run(home, directory, *, resume=False, rewrite=None):
                                 + (lipsync.lipsync_problems(prompt, bodies, seg, sing, *lipsync.cast_refs(cast_entries, sing['actor_id'])) if singing else [])
                                 + (list(filter(dance_blocks, dance.dance_problems(prompt, bodies, seg, dpass, dance_plan))) if dancing else [])
                                 + (list(filter(instrument_blocks, instruments.problems(prompt, bodies, seg, ipass, instrument_plan, tags))) if performing else [])
-                                + director_guard.prompt_guard_problems(prompt, request, storyboard_ctx=job.get('storyboard'))
+                                + director_guard.prompt_guard_problems(prompt, strict_request, storyboard_ctx=storyboard_ctx)
                                 + length_problems(prompt, prompt_limit))
                     if not problems:
                         progress(f'Laya reviewing the edited prompt for passage {index+1}', 20)
@@ -617,7 +627,7 @@ def run(home, directory, *, resume=False, rewrite=None):
                                     + (lipsync.lipsync_problems(prompt, response.shot_bodies, seg, sing, *lipsync.cast_refs(cast_entries, sing['actor_id'])) if singing else [])
                                     + list(filter(dance_blocks, found_dance))
                                     + instrument_problems
-                                    + director_guard.prompt_guard_problems(prompt, request, storyboard_ctx=job.get('storyboard'))
+                                    + director_guard.prompt_guard_problems(prompt, strict_request, storyboard_ctx=storyboard_ctx)
                                     + length_problems(prompt, prompt_limit))
                     except (ValidationError, TypeError, AttributeError, KeyError) as exc:
                         prompt = None
@@ -704,7 +714,8 @@ def run(home, directory, *, resume=False, rewrite=None):
             from dataclasses import asdict
             from . import takes
             segment = next(s for s in plan.segments if s.segment_id == rewrite['segment'])
-            takes.save_passage_vocabulary(directory, rewrite['segment'], takes.passage_vocabulary(asdict(segment)))
+            takes.save_passage_vocabulary(directory, rewrite['segment'], takes.passage_vocabulary(
+                asdict(segment), include_camera=bool(request.get('strict_director_mode'))))
         progress(f"Prompt for {rewrite['segment']} validated", 100)
         return prompts[rewrite['segment']]
     if request.get('prompts_only') and not resume:

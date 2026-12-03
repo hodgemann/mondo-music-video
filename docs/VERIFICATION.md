@@ -1,4 +1,12 @@
-# Verification — 1.12.5
+# Verification — 1.12.6
+
+## 1.12.6 — Strict Director planning and vocabulary controls
+
+- Compared six serialized plans and their approval fingerprints against `a5cc2b1`. The fixed request and three seeds matched byte for byte with both the legacy and contextual vocabulary selectors. The contextual case exercised World and act options.
+- Mock regressions covered calm wording, camera phrases, the protected example's distinctive terms, explicit custom and preset effects, empty-pool fallback, 36 seeded plans, an active contrast World, and camera recovery when selecting older or newer prompt takes. A legacy strict draft replayed its saved plan and verified its passage binding after its preset was deleted.
+- Firefox exercised the vocabulary editor's bulk action, per-tab mode, built-in summary and saved selection. The JavaScript module parse check and protected-scheme check passed. A fresh import and the local app reported `1.12.6`, and the served integrity endpoint reported the protected scheme intact.
+- The final full suite passed 912 tests and 195 subtests. The status-stream test recorded under 1.12.5 failed in an earlier run and passed in the final suite.
+- Production testing used mock services and temporary data. Operator verification with a real writer and a single test render remains open.
 
 ## 1.12.5 — Prompts-only review, test renders, director checks, Wan 2.6
 

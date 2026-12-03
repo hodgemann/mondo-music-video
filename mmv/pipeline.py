@@ -106,6 +106,37 @@ def load_vocabulary(profile="full", store=None, custom=None):
     return vocab
 
 
+def strict_preset_terms(store, request):
+    """Explicit additions from the selected preset that survive the video's overrides."""
+    from .director_guard import vocabulary_additions
+
+    profile = request.get('vocabulary_profile')
+    if not profile or profile == 'full' or profile in read_json(ENGINE / 'config/vocabulary_profiles.json'):
+        return []
+    try:
+        preset = store.vocabulary(profile)
+    except ValueError:
+        return []  # A legacy draft can outlive its preset; its saved plan remains usable.
+    custom = request.get('custom_vocabulary') or {}
+    terms = set()
+    for table, additions in vocabulary_additions(preset.get('tables') or {}).items():
+        override = custom.get(table, {})
+        if override.get('mode') != 'replace':
+            terms.update(additions - {value.strip() for value in override.get('exclude', ())})
+    return sorted(terms)
+
+
+def _shot_plan_from_saved(plan):
+    from .engine.plan import Segment, Shot, ShotPlan
+
+    segments = []
+    for segment in plan['segments']:
+        fields = {key: value for key, value in segment.items() if key not in ('provenance', 'shots')}
+        segments.append(Segment(**fields, shots=[Shot(**shot) for shot in segment['shots']]))
+    fields = {key: value for key, value in plan.items() if key not in ('provenance', 'segments')}
+    return ShotPlan(**fields, segments=segments)
+
+
 def references(store, request):
     refs, descriptions = actors.check_cast(store, request.get('actors', []), request['content'])
     for name in request.get('references', []):
@@ -303,22 +334,37 @@ def prepare(store, request, *, saved_prepared=None):
     aspect_w, aspect_h = map(int, request['aspect'].split(':'))
     width, height = backend.plan_resolution(aspect_w, aspect_h, megapixels=request['megapixels'],
                                             resolution=request['resolution'] if request['backend'] not in ('local_h3', 'comfy_sdk_h3') else None)
-    vocab = load_vocabulary(request.get('vocabulary_profile', 'full'), store=store, custom=request.get('custom_vocabulary'))
-    if request.get('vocab_selection') == 'contextual':
-        from .vocab_select import contextual_vocabulary
-        vocab = contextual_vocabulary(vocab, request['seed'], (
-            request.get('direction', ''), request.get('title', ''),
-            [t for spec in (request.get('custom_vocabulary') or {}).values() for t in spec.get('add', [])]))
     roster = roster_for(store, request, refs)
     if kind == 'ident' and request.get('ident_all_references'):
         if len(refs) > backend.capabilities()['max_reference_images']:
             raise ValueError('The selected renderer cannot accept all ident reference images')
         request = {**request, 'ref_policy': 'all', 'ensemble_mode': 'always', 'on_screen': max(1, len(refs))}
-    from . import director_guard
-    plan_score = director_guard.calm_score_for_planning(score, request) if kind == 'video' else score
-    p = plan(plan_score, width=width, height=height, vocab=vocab, seed=request['seed'], slug='music-video',
-             bars_per_phrase=request['bars_per_phrase'], ref_policy=request['ref_policy'],
-             cast_size=len(roster), on_screen=request['on_screen'], ensemble_mode=request['ensemble_mode'], backend=backend)
+    from . import director_guard, passage_plans
+    replay_plans = saved_prepared is not None and passage_plans.verify(saved_prepared)
+    strict = kind == 'video' and request.get('strict_director_mode')
+    saved_plan = (saved_prepared or {}).get('plan') if strict else None
+    preset_terms = None
+    if strict:
+        preset_terms = (saved_prepared or {}).get('strict_preset_terms')
+        if preset_terms is None:
+            preset_terms = strict_preset_terms(store, request)
+    guard_request = {**request, 'strict_preset_terms': preset_terms} if strict else request
+    if saved_plan:
+        p = _shot_plan_from_saved(saved_plan)
+    else:
+        vocab = load_vocabulary(request.get('vocabulary_profile', 'full'), store=store, custom=request.get('custom_vocabulary'))
+        if strict:
+            # Screen before narrowing so a compatible term outside the contextual slice can still be used.
+            vocab = director_guard.strict_vocabulary(vocab, guard_request, global_pools=True)
+        if request.get('vocab_selection') == 'contextual':
+            from .vocab_select import contextual_vocabulary
+            vocab = contextual_vocabulary(vocab, request['seed'], (
+                request.get('direction', ''), request.get('title', ''),
+                [t for spec in (request.get('custom_vocabulary') or {}).values() for t in spec.get('add', [])]))
+        plan_score = director_guard.calm_score_for_planning(score, request) if kind == 'video' else score
+        p = plan(plan_score, width=width, height=height, vocab=vocab, seed=request['seed'], slug='music-video',
+                 bars_per_phrase=request['bars_per_phrase'], ref_policy=request['ref_policy'],
+                 cast_size=len(roster), on_screen=request['on_screen'], ensemble_mode=request['ensemble_mode'], backend=backend)
     if not p.segments:
         raise ValueError('The original planner produced no musical segments for this track')
     if kind == 'video':
@@ -333,7 +379,8 @@ def prepare(store, request, *, saved_prepared=None):
             raise ValueError('This renderer needs a reference in every passage. Choose an actor/image and Reference policy: All')
         if s.ref_image_slots > backend.capabilities()['max_reference_images']:
             raise ValueError('The planned cast exceeds this renderer’s reference limit')
-    if request.get('vocab_selection') == 'contextual':
+    term_allowed = director_guard.strict_term_filter(guard_request, global_pools=True) if strict and not saved_plan else None
+    if not saved_plan and request.get('vocab_selection') == 'contextual':
         from .vocab_select import apply_energy_scaled_vocabulary, plan_gaussian_world_dissonance
         for (s_idx, sh_idx), vocab_after in apply_energy_scaled_vocabulary(p.segments, vocab, request['seed']).items():
             p.segments[s_idx].shots[sh_idx].vocab = vocab_after
@@ -347,32 +394,32 @@ def prepare(store, request, *, saved_prepared=None):
             except (TypeError, ValueError):
                 raise ValueError('Thematic Worlds slider must be a number from 0 to 100')
             for (s_idx, sh_idx), (_, vocab_after) in plan_gaussian_world_dissonance(
-                p.segments, base_world, seed=request['seed'], slider_percent=slider_pct
+                p.segments, base_world, seed=request['seed'], slider_percent=slider_pct, term_allowed=term_allowed
             ).items():
                 p.segments[s_idx].shots[sh_idx].vocab = vocab_after
     narrative_acts = request.get('narrative_acts')
-    if not narrative_acts and request.get('vocabulary_profile') and store is not None:
+    if not saved_plan and not narrative_acts and request.get('vocabulary_profile') and store is not None:
         try:
             preset = store.vocabulary(request['vocabulary_profile'])
             narrative_acts = preset.get('acts')
         except Exception:
             pass
-    if narrative_acts:
+    if not saved_plan and narrative_acts:
         from .vocab_select import plan_narrative_acts
         for (s_idx, sh_idx), vocab_after in plan_narrative_acts(
-            p.segments, narrative_acts, request['seed'], total_frames=score.duration_frames, base_vocab=vocab
+            p.segments, narrative_acts, request['seed'], total_frames=score.duration_frames, base_vocab=vocab,
+            term_allowed=term_allowed
         ).items():
             p.segments[s_idx].shots[sh_idx].vocab = vocab_after
     departures = {}
-    if request.get('world_departures'):
+    if not saved_plan and request.get('world_departures'):
         from .vocab_select import plan_world_departures
-        departures = plan_world_departures(p.segments, request['world_departures'], request['seed'], request.get('world_contrast_strength', 50))
+        departures = plan_world_departures(p.segments, request['world_departures'], request['seed'],
+                                           request.get('world_contrast_strength', 50), term_allowed=term_allowed)
         for (s_idx, sh_idx), (_, vocab_after) in departures.items():
             p.segments[s_idx].shots[sh_idx].vocab = vocab_after
     casting = assign(p, roster, policy=request['casting_policy'], seed=request['seed'],
                      ref_policy=request['ref_policy'], ensemble_mode=request['ensemble_mode'], on_screen=request['on_screen']) if roster else None
-    from . import passage_plans
-    replay_plans = saved_prepared is not None and passage_plans.verify(saved_prepared)
     lip_sync = saved_prepared.get('lipsync') if replay_plans else None
     if not replay_plans and kind == 'video' and request.get('mouth_mode') == 'lip_sync':
         from . import lipsync
@@ -456,6 +503,10 @@ def prepare(store, request, *, saved_prepared=None):
         prepared['storyboard'] = storyboard.align(request['storyboard'], p.segments, p.fps, kind)
     if departures:
         prepared['world_contrast'] = {'shots': len(departures), 'roles': sorted({role for role, _ in departures.values()})}  # absent when off
+    elif saved_plan and 'world_contrast' in saved_prepared:
+        prepared['world_contrast'] = saved_prepared['world_contrast']
+    if strict:
+        prepared['strict_preset_terms'] = preset_terms
     if caption_plan:
         prepared['captions'] = caption_plan          # absent when off, so earlier consent fingerprints stay valid
     if voice_note is not None:

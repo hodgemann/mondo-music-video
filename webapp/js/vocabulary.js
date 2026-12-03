@@ -3,11 +3,13 @@
 import { $, $$, api, handle, json, notice, option, state } from "./core.js";
 import { scheduleSave } from "./project.js";
 import {
+  builtInCategories,
   cleanDraft,
   cloneDraft,
   getCategoryStats,
   getSummaryStats,
   presetToDraft,
+  replaceFilledCategories,
   withCustomLines,
   withoutCategoryItem,
   withToggledBuiltinItem
@@ -196,9 +198,21 @@ function updateVocabSummaryBadge() {
   applySummaryBadgeStyle(totalActive, customizedCats);
 }
 
+function updateBuiltInSummary() {
+  const summary = $("#vocab-builtin-summary");
+  if (!summary || !vocabDataCache) return;
+  const profile = $("#vocab-profile-select")?.value || "full";
+  const categories = builtInCategories(vocabDataCache, profile, vocabWorkingDraft)
+    .map(formatCatLabel).map((name) => name[0].toUpperCase() + name.slice(1));
+  summary.textContent = categories.length
+    ? `Still using built-in terms in: ${categories.join(", ")}`
+    : "Built-in terms are disabled in all editable categories.";
+}
+
 export function renderVocabSelectionSummary(force = false) {
   const grid = $("#vocab-random-summary-grid");
   if (!grid || !vocabDataCache) return;
+  updateBuiltInSummary();
   const details = $("#vocab-random-summary-details");
   if (!force && details && !details.open) {
     updateVocabSummaryBadge();
@@ -226,6 +240,7 @@ export function updateVocabCategoryCard(cat) {
   const oldChips = card.querySelector(".vocab-summary-chips");
   if (oldChips) oldChips.outerHTML = chipsHtml(cat, activeItems);
   updateVocabSummaryBadge();
+  updateBuiltInSummary();
 }
 
 export function renderVocabTabs() {
@@ -355,9 +370,7 @@ export async function openVocabularyPanel() {
   renderVocabTabs();
   showVocabCategory(vocabActiveCategory);
 
-  const summaryDetails = $("#vocab-random-summary-details");
-  if (summaryDetails?.open) renderVocabSelectionSummary();
-  else updateVocabSummaryBadge();
+  renderVocabSelectionSummary();
 
   const panelVocab = $("#panel-vocab");
   if (panelVocab) {
@@ -452,6 +465,13 @@ export function setupVocabularyCustomizer() {
   const actions = {
     "#open-vocab-panel-btn, #open-vocab-dialog": handle(() => openVocabularyPanel()),
 
+    "#vocab-replace-filled-btn": () => {
+      if (!vocabDataCache) return;
+      saveActiveCategoryCustomText();
+      vocabWorkingDraft = replaceFilledCategories(vocabWorkingDraft, vocabDataCache.categories);
+      refreshEditorAll();
+    },
+
     "#vocab-load-preset-btn": handle(async () => {
       const selectedId = $("#vocab-dialog-preset-select").value;
       vocabWorkingDraft = presetToDraft(vocabDataCache, selectedId);
@@ -534,6 +554,7 @@ export function setupVocabularyCustomizer() {
       });
       await loadVocabularyCatalog(true);
       if ($("#vocab-profile-select")) $("#vocab-profile-select").value = presetId;
+      updateBuiltInSummary();
       notice(`Preset "${presetName}" saved!`);
       scheduleSave();
     })

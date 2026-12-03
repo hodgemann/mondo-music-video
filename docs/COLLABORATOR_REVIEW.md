@@ -1,5 +1,15 @@
 # Collaborator review record
 
+## Issue #1 and release 1.12.6
+
+The task-start fork check returned `1384edd83bd7ac0a2e720183741cfb761d7fb56e`, the revision already reviewed for 1.12.5. This release follows up on the calm-production report from visionvault213 and the prompts-only and Strict Director work by hellonearthis. [Issue #1](https://github.com/hodgemann/mondo-music-video/issues/1)
+
+Qwen Code's local design review identified false matches on subject movement and the risk of falling back to an incompatible contextual slice. The pacing check now looks for camera wording, and filtering runs before contextual narrowing so eligible terms remain available. The World filter keeps the original distance calibration, and saved strict drafts replay their existing plans. A passage rewrite can update an incompatible camera move and keeps it paired with its prompt version.
+
+A fresh Qwen Code review checked the final source diff. The required empty-pool fallback keeps the original entries and the writer's checks still apply. A passage rewrite whose selected World has no compatible entries in a category draws from the screened production pool for that category. World palette overrides cover editable vocabulary categories, with camera moves drawn separately. The production request fixes Strict Director mode for its prompt takes, and the regression selects both a restored legacy take and its replacement. Agents use the existing per-category `custom_vocabulary` overrides to reproduce the GUI bulk action.
+
+The protected worked example remains in place. Strict writer jobs treat it as illustrative, and the guard screens its distinctive footage and effects wording. The explicit pacing selector and broader negation parsing were optional and are deferred. Meaning-based storyboard alignment, hosted passage rerolls, and operator verification with a real writer and renderer remain open.
+
 ## Fork `1384edd` reviewed for release 1.12.5 (2026-12-03)
 
 Last reviewed fork head: `2389f58`. New authored changes by [hellonearthis](https://github.com/hellonearthis): `654ac26` (fork releases 1.12.10–1.12.15: prompts-only review, test renders, Strict Director mode, semantic critic, writer retry, runtime diagnostics, Wan 2.6), `b65ec36` (guided install interview) and `1384edd` (fork 1.12.16: calm-montage planning cap, gateway retries, creative-control guide). Merge `5c092dc` brought our 1.12.4 into the fork; its remaining tree differences are version strings and the earlier `takes.py`/`writer_json.py` choices already declined in 1.12.4. Reviewed in an independent clone; Codex reviewed the full diff read-only through the Codex plugin (model not reported by the CLI) and its findings were checked against source. Fork versions 1.12.10–1.12.16 map to our single 1.12.5.

@@ -54,7 +54,7 @@
     <button type="button" id="refresh-services" class="service-dock-refresh">↻ Refresh status</button>
   </div>
   <div class="service-cards-grid">
-    <div id="service-card-laya" class="service-card" data-service="laya" data-tooltip="Laya: Local semantic prompt validator and consistency reviewer">
+    <div id="service-card-laya" class="service-card" data-service="laya" data-tooltip="Laya: local prompt checker (visual density, structure, style, content-rating limits)">
       <div class="service-card-head">
         <span class="service-pulse-dot dot-offline" id="service-dot-laya"></span>
         <span class="service-name">Laya</span>
@@ -248,7 +248,7 @@
           <div class="ratings" data-tooltip="Open Actor Protocol content rating ceiling for this production"></div>
           <div class="cache-row"><label class="check" data-tooltip="Resume previously written and validated passage prompts instead of regenerating from scratch"><input name="reuse_prompts" type="checkbox" checked> Reuse validated passage prompts</label><button type="button" id="clear-cache" class="quiet" data-tooltip="Delete all cached passage prompts from disk so writer regenerates fresh">Clear prompt cache</button></div>
           <label class="check" data-tooltip="Stop after writing and validating all passage prompts so you can inspect, edit and approve them before any video rendering or paid render charges begin."><input name="prompts_only" type="checkbox"> Prompts only (review &amp; approve before rendering)</label>
-          <label class="check" data-tooltip="Treat your direction, storyboard panels, and custom vocabulary as hard boundaries: blocks unrequested chaotic effects, fast camera shakes on calm/lullaby scenes, and moderation-sensitive wording before rendering."><input name="strict_director_mode" type="checkbox"> Strict director mode <small>(enforce direction &amp; moderation guardrails)</small></label>
+          <label class="check" data-tooltip="Screens planned vocabulary and checks written prompts for unrequested effects, fast camera moves in calm directions, and moderation-sensitive wording."><input name="strict_director_mode" type="checkbox"> Strict director mode <small>(enforce direction &amp; moderation guardrails)</small></label>
           <label class="check" data-tooltip="Run an extra LLM continuity pass per passage using your configured writer to catch wardrobe swaps, wrong habitats, surreal mutations, or storyboard contradictions before rendering (adds one writer call per passage)."><input name="semantic_director_critic" type="checkbox"> Semantic director critic <small>(extra LLM continuity check)</small></label>
         </div>
       </details>
@@ -264,10 +264,10 @@
   </div>
 </div></form></section>
 
-<section id="panel-vocab" class="panel" data-component="Visual Vocabulary Workspace" data-component-id="panel-vocab" data-component-source="webapp/index.html" hidden><div class="eyebrow">06 / VISUAL VOCABULARY ENGINE</div><div class="panel-header-row"><h1>Fine-tune your <em>visual language.</em></h1><div style="display:flex;gap:10px;align-items:center;"><button type="button" id="vocab-view-worlds-btn" class="secondary" data-tooltip="Switch to Thematic Worlds, semantic clustering, and juxtaposition control">🧭 Thematic Worlds &amp; Classification</button><button type="button" class="secondary vocab-help-btn" data-tooltip="Read the Visual Vocabulary Architecture &amp; Customization Guide">&#x2139;&#xFE0F; Vocabulary guide</button></div></div><p class="intro">Fine-tune the rotation pools that the Mondo music-video planner samples for camera, lighting, settings, and props. Filter built-in keywords, add custom terms, or align your prompt to semantic world clusters.</p>
+<section id="panel-vocab" class="panel" data-component="Visual Vocabulary Workspace" data-component-id="panel-vocab" data-component-source="webapp/index.html" hidden><div class="eyebrow">06 / VISUAL VOCABULARY ENGINE</div><div class="panel-header-row"><h1>Fine-tune your <em>visual language.</em></h1><div style="display:flex;gap:10px;align-items:center;"><button type="button" id="vocab-view-worlds-btn" class="secondary" data-tooltip="Switch to Thematic Worlds, semantic clustering, and juxtaposition control">🧭 Thematic Worlds &amp; Classification</button><button type="button" class="secondary vocab-help-btn" data-tooltip="Read the Visual Vocabulary Architecture &amp; Customization Guide">&#x2139;&#xFE0F; Vocabulary guide</button></div></div><p class="intro">Fine-tune the settings, lighting, framing, and other visual vocabulary the music-video planner samples. Filter built-in keywords, add custom terms, or align your prompt to semantic world clusters.</p>
 
 <div class="vocab-main-nav-bar" role="tablist">
-  <button type="button" id="tab-vocab-keywords" class="vocab-main-tab active" data-tooltip="Inspect and filter individual vocabulary category keyword pools">📋 Keyword Pools (12 Tables)</button>
+  <button type="button" id="tab-vocab-keywords" class="vocab-main-tab active" data-tooltip="Inspect and filter individual vocabulary category keyword pools">📋 Keyword Pools (9 Tables)</button>
   <button type="button" id="tab-vocab-worlds" class="vocab-main-tab" data-tooltip="Align your song prompt to semantic world clusters, set juxtaposition arc, and balance pools">🧭 Thematic Worlds &amp; Classification</button>
 </div>
 
@@ -284,6 +284,9 @@
       <button type="button" id="vocab-load-preset-btn" class="secondary">Load Preset</button>
       <button type="button" id="vocab-delete-preset-btn" class="quiet operation-action" style="color:var(--muted);display:none;">Delete preset</button>
     </div>
+
+    <button type="button" id="vocab-replace-filled-btn" class="secondary">Use only my entries in every category I've filled</button>
+    <p id="vocab-builtin-summary" class="muted"></p>
 
     <details id="vocab-random-summary-details" class="vocab-random-summary">
       <summary>
@@ -308,10 +311,10 @@
         <span id="vocab-active-count-badge" class="vocab-count-badge">0 active</span>
       </div>
       <div class="vocab-mode-group">
-        <label data-tooltip="Replace mode constrains the sampled vocabulary tables only. Enable Strict director mode on the Music Video panel to also constrain free-form writer additions, camera tempo, and moderation guardrails.">Mode:
-          <select id="vocab-category-mode" data-tooltip="Replace mode constrains the sampled vocabulary tables only. Enable Strict director mode on the Music Video panel to also constrain free-form writer additions, camera tempo, and moderation guardrails.">
+        <label data-tooltip="Applies to this tab only. Set it on each tab you want limited. Camera moves follow the music's energy. Strict Director mode calms them when your direction calls for calm pacing.">Mode:
+          <select id="vocab-category-mode" aria-describedby="vocab-builtin-summary">
             <option value="append">Append / Filter Built-in Pool</option>
-            <option value="replace">Use Only My Custom Entries</option>
+            <option value="replace">Use only my entries in this category</option>
           </select>
         </label>
       </div>

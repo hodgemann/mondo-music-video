@@ -145,12 +145,16 @@ def _borrowed(vocab, terms, role, seed, segment_idx, position, held) -> dict:
                         if key in vocab and terms.get(table)}}
 
 
-def plan_world_departures(segments, departures, seed, strength=50) -> dict:
+def plan_world_departures(segments, departures, seed, strength=50, *, term_allowed=None) -> dict:
     """{(segment index, shot index): (role, new shot vocab)} for shots that depart. Pure: reads the plan, changes nothing.
 
     `departures` maps role -> {table: [terms]} (a role with no world is absent). A passage whose shots share one setting
     (the planner holds it steady) decides once for the whole passage, so that setting stays steady; a passage anchored to
-    a thematic mechanism keeps that mechanism."""
+    a thematic mechanism keeps that mechanism. A table with no compatible terms leaves the current value in place."""
+    if term_allowed is not None:
+        departures = {role: {table: list(filter(term_allowed, pool)) for table, pool in tables.items()}
+                      for role, tables in departures.items()}
+
     def decide(s_idx, sh_idx, shot_energy, seg):
         role = pick_role(departure_score(shot_energy, seg.energy, strength),
                          stable_hash(seed, 'juxtaposition', s_idx, sh_idx) % 100)
@@ -177,6 +181,8 @@ def plan_gaussian_world_dissonance(
     world_pools: dict | None = None,
     seed: int = 0,
     slider_percent: float = 50.0,
+    *,
+    term_allowed=None,
 ) -> dict:
     """Apply percentile-calibrated Gaussian dissonance (kappa) and dimensional binding across segments.
 
@@ -205,6 +211,10 @@ def plan_gaussian_world_dissonance(
         centroids = {name: compute_cluster_centroid(pools) for name, pools in catalog.items()}
         cal = calibrate_distance_matrix(centroids)
         calibrated_dists = cal["calibrated"]
+    # Keep the World relationships calibrated on their original pools.
+    if term_allowed is not None:
+        catalog = {name: {table: list(filter(term_allowed, pool)) for table, pool in tables.items()}
+                   for name, tables in catalog.items()}
 
     weights_cache = {}
 
@@ -334,6 +344,8 @@ def plan_narrative_acts(
     seed: int = 0,
     total_frames: int | None = None,
     base_vocab: dict | None = None,
+    *,
+    term_allowed=None,
 ) -> dict:
     """Pure function: returns {(segment_idx, shot_idx): new_shot_vocab} for shots mapped to narrative acts.
 
@@ -383,6 +395,8 @@ def plan_narrative_acts(
                     continue
 
                 pool = _extract_act_table(table_spec, base_vocab.get(table_name))
+                if term_allowed is not None:
+                    pool = list(filter(term_allowed, pool))
                 if not pool:
                     continue
 
